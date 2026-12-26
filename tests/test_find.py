@@ -34,7 +34,7 @@ def tea(home: Home) -> Home:
     )
     home.claude("report", [user("the kettle and the bigger cups")], entrypoint="sdk-cli")
     home.codex(
-        "rollout-2026-12-03T14-05-00-019feb7a-26bc-7381-bb87-bb3928675607",
+        "rollout-2026-12-03T14-05-00-01a23c39-06e0-7a11-8b22-c0ffeec0ffee",
         [codex_user("# AGENTS.md of the kettle", "mend the teapot")],
         when="2026-12-03 14:05",
     )
@@ -85,7 +85,7 @@ def test_by_default_the_command_is_for_this_machine(home: Home) -> None:
 
 def test_a_session_of_codex(tea: Home) -> None:
     assert tea.find("teapot")[0][-1] == (
-        "  cd /home/alex/projects/tea && codex resume 019feb7a-26bc-7381-bb87-bb3928675607"
+        "  cd /home/alex/projects/tea && codex resume 01a23c39-06e0-7a11-8b22-c0ffeec0ffee"
     )
 
 
@@ -127,7 +127,7 @@ def test_a_search_reads_what_is_new_first(tea: Home) -> None:
 def test_a_search_goes_on_without_the_logs(tea: Home) -> None:
     (tea.root / "claude-logs").rename(tea.root / "elsewhere")
     (tea.root / "codex-logs").rename(tea.root / "elsewhere-too")
-    assert tea.found("teapot") == ["019feb7a-26bc-7381-bb87-bb3928675607"]
+    assert tea.found("teapot") == ["01a23c39-06e0-7a11-8b22-c0ffeec0ffee"]
 
 
 def test_a_search_goes_on_after_a_file_that_it_cannot_read(tea: Home) -> None:
@@ -155,7 +155,7 @@ def test_part_of_a_project_and_a_host(tea: Home) -> None:
     assert tea.found("e", "-p", "CUPS") == []
     assert tea.found("a", "-p", "CUPS") == ["cups"]
     assert tea.found("a", "--project", "projects/tea") == [
-        "019feb7a-26bc-7381-bb87-bb3928675607",
+        "01a23c39-06e0-7a11-8b22-c0ffeec0ffee",
         "kettle",
     ]
     assert tea.found("a", "--host", "lap") == ["cups"]

@@ -411,7 +411,7 @@ def test_facts_of_a_session_of_claude_code(home: Home) -> None:
 
 
 def test_facts_of_a_session_of_codex(home: Home) -> None:
-    uuid = "019feb7a-26bc-7381-bb87-bb3928675607"
+    uuid = "01a23c39-06e0-7a11-8b22-c0ffeec0ffee"
     home.codex(
         f"rollout-2026-12-03T14-05-00-{uuid}",
         [codex_user("# AGENTS.md instructions for tea", "fix the kettle"), {"type": "event_msg"}],
