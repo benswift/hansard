@@ -78,6 +78,16 @@ start, and `--since`, `--until` and `--days` find it by each of its days.
 is 0 if there's a session, 1 if there's none, and 2 for an option that it
 doesn't know.
 
+## Installing
+
+The [releases](https://github.com/benswift/hansard/releases) have the program
+for Linux on x86-64 and for macOS on Apple silicon. [mise](https://mise.jdx.dev/)
+can install it:
+
+```sh
+mise use -g github:benswift/hansard
+```
+
 ## Building
 
 ```sh

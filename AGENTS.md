@@ -23,3 +23,6 @@ starts with a comment on its part.
   the Cinch code.
 - Commit small steps with `scope: description` subjects, only when the checks
   pass.
+- To release, raise the version in src/hansard.cinch and its test, tag that
+  commit with it, as in `v0.1.0`, and push the one tag. CI tests and publishes
+  the programs.
