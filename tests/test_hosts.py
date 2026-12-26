@@ -1,14 +1,17 @@
 """Noticing that a host has stopped sending its logs."""
 
 import time
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import pytest
 
-from home import Home, stamp, user
+from home import ZONE, Home, stamp, user
 
 DAY = 86400
-NOW = datetime.now().strftime("%Y-%m-%d %H:%M")
+# The tests run hansard in ZONE, where the date can differ from this machine's.
+TODAY = datetime.now(ZoneInfo(ZONE))
+NOW = TODAY.strftime("%Y-%m-%d %H:%M")
 OLD = "2020-01-01 11:00"
 ADVICE = "What copies the logs has probably stopped there\n"
 
@@ -63,7 +66,7 @@ def test_a_host_that_is_away_is_left_out_until_its_day(
     home.claude("one", [user("tea")], host="lap", when=OLD)
     away = home.root / ".local/state/host-away"
     away.mkdir(parents=True)
-    (away / "lap").write_text(f"{date.today() + timedelta(days=days)}\n")
+    (away / "lap").write_text(f"{TODAY.date() + timedelta(days=days)}\n")
     assert ("lap (newest session" in complaint(home)) == reported
 
 
