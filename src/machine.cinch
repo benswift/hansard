@@ -1,0 +1,30 @@
+-- This machine.
+import data/bytes as bytes
+import data/nat as nat
+import data/option as option
+import data/string as string
+import text/scan as scan
+
+export host
+
+foreign import ccall "gethostname" gethostname-raw: I64 -> I64 -> [IO] I32
+
+-- | Its name in small letters, without a domain.
+host: [IO] String
+host = do
+  let name = bytes/new 256
+  code <- hold name (gethostname-raw (bytes-data name) 255)
+  let
+    size = option/from 0 (nat/checked-from-i64 (bytes/find-byte-from name 0 256 0))
+    full = option/from "" (string/from-bytes-range name 0 size)
+  if code == 0 then scan/string-downcase-ascii (option/from full (list-head (scan/string-split-on "." full))) else ""
+
+list-head: List String -> Option String
+list-head names = case names of
+  first : _ -> Some first
+  [] -> None
+
+-- | Keep a buffer alive until a foreign call that was given its address returns.
+#[inline(never)]
+hold: forall a. Bytes -> a -> a
+hold buffer result = let _ = bytes/len buffer in result

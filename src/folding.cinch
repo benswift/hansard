@@ -1,0 +1,24 @@
+-- Texts as searches compare them.
+import data/list as list
+import data/string as string
+import data/unicode as unicode
+
+export flat, folded
+
+-- | A text on one line, with one space wherever it has white space.
+flat: String -> String
+flat text = string/pack (list/reverse (squeezed (string/unpack text) []))
+
+-- | The same in small letters. A letter stays one letter, so what's found in one text is at the
+-- same place in the other.
+folded: String -> String
+folded text = string/pack (map unicode/to-lower (string/unpack (flat text)))
+
+squeezed: List Char -> List Char -> List Char
+squeezed letters found = case letters of
+  [] -> found
+  letter : rest ->
+    if not (unicode/is-space letter) then squeezed rest (letter : found)
+    else case found of
+      last : _ | last == ' ' -> squeezed rest found
+      _ -> squeezed rest (' ' : found)

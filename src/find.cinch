@@ -1,0 +1,106 @@
+-- `hansard find`: the sessions in which a person typed certain words.
+import data/json (JArr, JArrEnd, JStr)
+import data/list as list
+import data/nat as nat
+import data/option as option
+import data/result (map-err)
+import data/string (concat-all)
+import data/string as string
+import data/time/zone (Zone)
+import sqlite as sqlite
+import sqlite (Conn)
+import text/json as json
+import text/shellwords as shellwords
+
+import clock as clock
+import folding (flat, folded)
+import index/sql as sql
+import index/sql (MatchingParams, MatchingRow, FirstWithParams)
+import problem (Problem, Database)
+
+export Asked (..), find
+
+data Asked =
+  { terms: List String
+  -- ^ each has to be somewhere in what was typed, in small letters or capitals
+  , project: Option String
+  -- ^ a part of its name
+  , host: Option String
+  , since: Option I64
+  , until: Option I64
+  , most: I64
+  , skip: Option String
+  -- ^ a session to leave out
+  , from: String
+  -- ^ the host that the commands are for
+  }
+
+-- | The latest sessions that match, each in a few lines: when and where it was, the prompts
+-- that have the terms, and the command that goes on with it.
+find: forall access. Ref (Conn access) -> Zone -> Asked -> [IO] Result Problem (List String)
+find index zone asked = do
+  let terms = map folded asked.terms
+  found <- sqlite/query index sql/matching (MatchingParams
+    { terms = json/print (list/foldr (\term rest -> JArr (JStr term) rest) JArrEnd terms)
+    , skip = asked.skip
+    , host = asked.host
+    , project = asked.project
+    , since = asked.since
+    , until = asked.until
+    , most = asked.most
+    })
+  rows <-? map-err Database found
+  described index zone asked.from terms [] rows
+
+described: forall access. Ref (Conn access) -> Zone -> (from: String) -> (terms: List String) -> List String -> List MatchingRow -> [IO] Result Problem (List String)
+described index zone from terms found rows = case rows of
+  [] -> Ok (list/reverse found)
+  row : rest -> do
+    prompts <-? quotes index row.id terms [] []
+    let
+      time = option/maybe "?" (\started -> span zone started (option/from started row.ended)) row.started
+      heading = string/join (list/append [time, row.host, row.project] (option/maybe [] (\title -> [title]) row.title)) "  "
+      entry = string/join (heading : list/append (map (\quote -> string/concat "  > " quote) prompts) [string/concat "  " (command-for from row)]) "\n"
+    described index zone from terms (entry : found) rest
+
+-- | When a session was, such as `2026-12-01 09:30`, with its end too if that was on another
+-- day.
+span: Zone -> (started: I64) -> (ended: I64) -> String
+span zone started ended =
+  let
+    first = clock/shown zone started
+    last = clock/shown zone ended
+  in if string/slice first 0 10 == string/slice last 0 10 then first else concat-all [first, " to ", last]
+
+-- | For each term, the part around it in the first prompt that has it. A prompt that has
+-- several is only shown once.
+quotes: forall access. Ref (Conn access) -> (session: I64) -> (terms: List String) -> (texts: List String) -> List String -> [IO] Result Problem (List String)
+quotes index session terms texts found = case terms of
+  [] -> Ok (list/reverse found)
+  term : rest -> do
+    asked <- sqlite/query-opt index sql/first-with (FirstWithParams { session, term })
+    first <-? map-err Database asked
+    case first of
+      Some text | not (list/elem text texts) -> quotes index session rest (text : texts) (around text term : found)
+      _ -> quotes index session rest texts found
+
+-- | Up to 160 letters of a text on one line, with the term in them.
+around: String -> (term: String) -> String
+around text term =
+  let
+    line = flat text
+    size = string/length line
+    at = option/from 0 (string/substring-index term (folded text))
+    wanted = nat/saturating-sub at 53
+    last = nat/saturating-sub size 160
+    start = if wanted < last then wanted else last
+  in concat-all [if start > 0 then "…" else "", string/slice line start (start + 160), if start < last then "…" else ""]
+
+-- | The command that goes on with a session, from the host where somebody reads this.
+command-for: (from: String) -> MatchingRow -> String
+command-for from row =
+  let
+    there = option/maybe "" (\cwd -> concat-all ["cd ", shellwords/escape cwd, " && "]) row.cwd
+    agent = if row.agent == "codex" then "codex resume " else "claude --resume "
+    command = concat-all [there, agent, shellwords/escape row.uuid]
+  in if row.host == from then command else concat-all ["ssh -t ", shellwords/escape row.host, " ", shellwords/escape command]

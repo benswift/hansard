@@ -1,0 +1,207 @@
+-- What the lines of a session's file say of it. Each is a JSON object, and agents only ever
+-- add lines at the end, so a file can be read in parts.
+import category/monad ((>>=))
+import data/bytes as bytes
+import data/list as list
+import data/option as option
+import data/string as string
+import data/time/timestamp as timestamp
+import text/json as json
+import text/time/iso as iso
+
+import logs/fields as fields
+import logs/fields (Field, Place)
+import logs/typed as typed
+
+export Shape (..), Told (..), nothing, listen, moment
+
+-- | How an agent writes its logs.
+data Shape
+  | Claude
+  | Codex
+
+-- | What's known of a session. The first line that says something counts, but the last one for
+-- the title and the end.
+data Told =
+  { cwd: Option String
+  , branch: Option String
+  , repository: Option String
+  , version: Option String
+  , interactive: Option Bool
+  -- ^ whether a person ran it
+  , name: Option String
+  -- ^ what a person called it
+  , title: Option String
+  -- ^ what the agent called it
+  , started: Option I64
+  -- ^ in milliseconds since 1970
+  , ended: Option I64
+  , records: I64
+  , prompts: List String
+  -- ^ what a person typed, the last one first
+  }
+
+nothing: Told
+nothing = Told { cwd = None, branch = None, repository = None, version = None, interactive = None, name = None, title = None, started = None, ended = None, records = 0, prompts = [] }
+
+-- | Go on with what's known, from the lines after an offset. Beside what's known then, it
+-- gives the offset to go on from next time. That leaves out a last line that isn't whole yet.
+listen: Shape -> Bytes -> (at: Nat) -> Told -> (Told, Nat)
+listen shape all at told = lines shape all at None told
+
+lines: Shape -> Bytes -> (at: Nat) -> (latest: Option Place) -> Told -> (Told, Nat)
+lines shape all at latest told =
+  if at < bytes/len all then
+      let
+        size = bytes/len all
+        stop = fields/find-byte all at size 10
+        start = if stop < size then stop + 1 else size
+        next = fields/later (at + 1) start
+      in case fields/object all (json/space-end all at) stop of
+        Some (found, _) ->
+          let
+            time = fields/field all "timestamp" found
+            now = Told { ..told, records = wrapping-add-i64 told.records 1, started = option/or-else told.started (moment all time) }
+          in lines shape all next (option/or-else time latest) (case shape of
+            Claude -> claude all found now
+            Codex -> codex all found now)
+        None -> if stop < size then lines shape all next latest told else (closed all latest told, at)
+    else (closed all latest told, at)
+
+-- | Of all the times but the first, only the last one is worth reading.
+closed: Bytes -> Option Place -> Told -> Told
+closed all latest told = if option/is-none latest then told else Told { ..told, ended = moment all latest }
+
+-- | A time such as `2026-12-26T05:28:39.123Z`.
+moment: Bytes -> Option Place -> Option I64
+moment all time = do
+  place <-? time
+  written <-? fields/text all place
+  case iso/timestamp-from-string-lenient written of
+    Ok found -> Some (timestamp/to-unix-millis found)
+    Err _ -> None
+
+-- Claude Code
+--
+-- Nearly every line has the folder, the branch and the version again.
+
+claude: Bytes -> List Field -> Told -> Told
+claude all found told =
+  let
+    known = Told
+      { ..told
+      , cwd = first all "cwd" found told.cwd
+      , branch = first all "gitBranch" found told.branch
+      , version = first all "version" found told.version
+      , interactive = option/or-else told.interactive (map (\entry -> not (string/has-prefix "sdk" entry)) (first all "entrypoint" found None))
+      }
+    of-kind = \kind -> fields/says all "type" kind found
+  in if of-kind "user" then
+      if any (\mark -> fields/is-true all mark found) ["isMeta", "isCompactSummary", "isSidechain"] then known
+        else answered all found (said all "content" "text" (author all found) (fields/inside all "message" found) known)
+    -- What's typed while the agent works waits in a queue, and the log tells of it in two
+    -- ways. Many texts are in both, or in a line of the first kind too. The second way
+    -- doesn't say who wrote a text, so the prompts of a loop can count as a person's.
+    else if of-kind "attachment" then
+      let attached = fields/inside all "attachment" found
+      in if fields/says all "type" "queued_command" attached && fields/says all "commandMode" "prompt" attached && not (fields/is-true all "isMeta" attached)
+        then said all "prompt" "text" (author all attached) attached known else known
+    else if of-kind "queue-operation" then
+      if fields/says all "operation" "enqueue" found then said all "content" "text" None found known else known
+    else if of-kind "ai-title" then Told { ..known, title = option/or-else (first all "aiTitle" found None) known.title }
+    else if of-kind "custom-title" then
+      let name = first all "customTitle" found None
+      in heard (Told { ..known, name = option/or-else name known.name }) (name >>= typed/typed True)
+    else known
+
+-- | Whether a person wrote something, or a program did, if the line says so.
+author: Bytes -> List Field -> Option Bool
+author all found =
+  let origin = fields/inside all "origin" found
+  in map (\_ -> fields/says all "kind" "human" origin) (fields/field all "kind" origin)
+
+-- | Add what a person wrote when an agent asked something: an answer that wasn't one of the
+-- choices, or a note.
+answered: Bytes -> List Field -> Told -> Told
+answered all found told = case fields/field all "toolUseResult" found of
+  Some place | fields/leads all place "questions" ->
+    let
+      result = option/maybe [] (\(those, _) -> those) (fields/object all place.from place.to)
+      offered = filter-map (text-in all "label") (concat-map (objects all "options") (objects all "questions" result))
+      answers = filter-map (\one -> fields/text all one.value) (list/reverse (fields/inside all "answers" result))
+      notes = filter-map (\one -> fields/object all one.value.from one.value.to) (list/reverse (fields/inside all "annotations" result))
+      written = list/append (filter (\answer -> not (typed/is-chosen offered answer)) answers) (filter-map (\(note, _) -> text-in all "notes" note) notes)
+    in list/foldl (\now one -> heard now (typed/typed True one)) told written
+  _ -> told
+
+-- | The objects in the array that's the value of a field.
+objects: Bytes -> String -> List Field -> List (List Field)
+objects all name found =
+  let inner = \place -> map (\(those, _) -> those) (fields/object all place.from place.to)
+  in filter-map inner (option/maybe [] (fields/items all) (fields/field all name found))
+
+-- Codex
+--
+-- One line at the start has all that it says of the session. If there are more, they are those
+-- of a session that this one went on from. What was typed is in one or two lines, with what
+-- the program adds for the agent only in those of the first kind.
+
+codex: Bytes -> List Field -> Told -> Told
+codex all found told =
+  let
+    payload = fields/inside all "payload" found
+    is = \line kind -> fields/says all "type" line found && fields/says all "type" kind payload
+    is-new = option/is-none told.cwd && option/is-none told.version && option/is-none told.interactive
+  in if fields/says all "type" "session_meta" found && is-new then
+      let
+        git = fields/inside all "git" payload
+        by-agent = option/is-some (fields/field all "subagent" (fields/inside all "source" payload))
+      in Told
+        { ..told
+        , cwd = first all "cwd" payload None
+        , branch = first all "branch" git None
+        , repository = first all "repository_url" git None
+        , version = first all "cli_version" payload None
+        , interactive = if by-agent then Some False else map (\from -> from /= "codex_exec") (first all "originator" payload None)
+        , started = option/or-else (moment all (fields/field all "timestamp" payload)) told.started
+        }
+    else if is "response_item" "message" && fields/says all "role" "user" payload then said all "content" "input_text" None payload told
+    else if is "event_msg" "user_message" then heard told (text-in all "message" payload >>= typed/typed False)
+    else told
+
+-- Both
+
+text-in: Bytes -> String -> List Field -> Option String
+text-in all name found = fields/field all name found >>= fields/text all
+
+-- | What's known, or else the text of a field if that isn't empty.
+first: Bytes -> String -> List Field -> Option String -> Option String
+first all name found known = case known of
+  Some _ -> known
+  None -> do
+    text <-? text-in all name found
+    if text == "" then None else Some text
+
+heard: Told -> Option String -> Told
+heard told prompt = case prompt of
+  Some text -> Told { ..told, prompts = text : told.prompts }
+  None -> told
+
+-- | Add what a person typed in a field, which holds a text or a list of parts of some kinds.
+said: Bytes -> String -> (kind: String) -> (author: Option Bool) -> List Field -> Told -> Told
+said all name kind author found told = case fields/field all name found of
+  Some place | author /= Some False ->
+    let certain = author == Some True
+    in if fields/byte all place.from == 34 then heard told (fields/text all place >>= typed/typed certain)
+      else list/foldl (part all kind certain) told (fields/items all place)
+  _ -> told
+
+part: Bytes -> (kind: String) -> (certain: Bool) -> Told -> Place -> Told
+part all kind certain told place = case fields/object all place.from place.to of
+  None -> told
+  Some (found, _) ->
+    if fields/says all "type" kind found then heard told (text-in all "text" found >>= typed/typed certain)
+    else if fields/says all "type" "tool_result" found then heard told (do
+      result <-? fields/field all "content" found
+      if fields/begins all result "The user doesn't want" then fields/text all result >>= typed/refusal else None)
+    else told

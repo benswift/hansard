@@ -1,0 +1,92 @@
+-- Hosts whose logs have stopped coming.
+--
+-- Whatever copies the logs here can fail without anybody noticing, so an update says which
+-- hosts have sent nothing for some days. Each time a host has copied its logs, it writes the
+-- time to `.last-ship` in its folder of the first tree, in seconds since 1970. That tells a
+-- host that nobody uses from one that has stopped. Without the file, the end of its latest
+-- session counts.
+import algebra/semigroup
+import data/list as list
+import data/option as option
+import data/path as path
+import data/result (map-err)
+import data/string (concat-all)
+import data/string as string
+import data/time/date (Date)
+import data/time/date as date
+import data/time/zone (Zone)
+import effect/fs as fs
+import sqlite as sqlite
+import sqlite (Conn)
+import text/scan as scan
+import text/strconv as strconv
+import text/time/iso as iso
+
+import clock as clock
+import index/sql as sql
+import logs/tree as tree
+import logs/tree (Tree)
+import problem (Problem, Database, Unreadable, Wrong)
+
+export silent
+
+-- | The hosts that have sent nothing for so many days, each with what shows it.
+silent: forall access. Ref (Conn access) -> (home: String) -> List Tree -> (days: I64) -> [IO] Result Problem (List String)
+silent index home trees days = do
+  asked <- sqlite/query index sql/latest ()
+  latest <-? map-err Database asked
+  listed <-? with-folders home trees []
+  zone <- clock/here
+  now <- clock/now
+  let
+    hosts = list/nub (list/sort listed)
+    limit = wrapping-sub-i64 now (wrapping-mul-i64 days 86400000)
+    sessions = map (\row -> (row.host, row.ended)) latest
+  checked home zone (clock/today zone now) limit sessions hosts []
+
+with-folders: (home: String) -> List Tree -> List String -> [IO] Result Problem (List String)
+with-folders home trees found = case trees of
+  [] -> Ok found
+  one : rest -> do
+    more <-? tree/hosts home one
+    with-folders home rest (more <> found)
+
+checked: (home: String) -> Zone -> (today: Date) -> (limit: I64) -> List (String, Option I64) -> (hosts: List String) -> List String -> [IO] Result Problem (List String)
+checked home zone today limit sessions hosts found = case hosts of
+  [] -> Ok (list/reverse found)
+  host : rest -> do
+    away <-? is-away home today host
+    shipped <- last-ship home host
+    let
+      late = \what time -> if time < limit then Some (concat-all [what, " ", clock/shown zone time]) else None
+      complaint = case (shipped, option/from None (list/lookup host sessions)) of
+        (Some time, _) -> late "last ship" time
+        (None, Some time) -> late "newest session" time
+        (None, None) -> Some "no last ship and no session with a time"
+    checked home zone today limit sessions rest (case complaint of
+      Some what | not away -> concat-all [host, " (", what, ")"] : found
+      _ -> found)
+
+-- | When a host last copied its logs, if it says so.
+last-ship: (home: String) -> (host: String) -> [IO] Option I64
+last-ship home host = do
+  raw <- fs/read (path/from-string (concat-all [home, "/claude-logs/", host, "/.last-ship"]))
+  case raw of
+    Ok written -> case strconv/parse-int (scan/string-strip (option/from "" (string/from-bytes written))) 10 64 of
+      Ok seconds -> Some (wrapping-mul-i64 seconds 1000)
+      Err _ -> None
+    Err _ -> None
+
+-- | Whether a host is expected to be off until a later day. `~/.local/state/host-away` has a
+-- file for such a host, with the date. Anything else in it is an error, so that a slip
+-- doesn't hide a host for good.
+is-away: (home: String) -> (today: Date) -> (host: String) -> [IO] Result Problem Bool
+is-away home today host = do
+  let place = concat-all [home, "/.local/state/host-away/", host]
+  raw <- fs/read (path/from-string place)
+  case raw of
+    Err fs/NotFound -> Ok False
+    Err why -> Err (Unreadable place why)
+    Ok written -> case iso/date-from-string (scan/string-strip (option/from "" (string/from-bytes written))) of
+      Ok until -> Ok (date/to-epoch-days today < date/to-epoch-days until)
+      Err _ -> Err (Wrong (concat-all [place, " should have a date in it, such as 2030-01-31"]))

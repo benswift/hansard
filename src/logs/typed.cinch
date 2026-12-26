@@ -1,0 +1,86 @@
+-- What a person typed, among the texts that an agent keeps as a person's.
+import data/bytes as bytes
+import data/list as list
+import data/nat as nat
+import data/option as option
+import data/string (concat-all)
+import data/string as string
+import data/unicode as unicode
+import text/scan as scan
+
+export typed, refusal, is-chosen
+
+-- | What was typed, or nothing if the agent's own program wrote the text. Newer logs say
+-- when a person did, and then it's `certain`. In others, what a program wrote begins in one
+-- of a few ways, most often with a tag.
+--
+-- The tags of a command have what was typed in them:
+-- `<command-name>/review</command-name> … <command-args>the last commit</command-args>`.
+typed: (certain: Bool) -> String -> Option String
+typed certain text =
+  let bare = stripped text
+  in if string/has-prefix "<command-" bare then do
+      name <-? between "<command-name>" "</command-name>" bare
+      some-text (concat-all [name, " ", option/from "" (between "<command-args>" "</command-args>" bare)])
+    else if string/has-prefix "<bash-input>" bare then do
+      command <-? between "<bash-input>" "</bash-input>" bare
+      some-text (string/concat "! " command)
+    else if not certain && any (\start -> string/has-prefix start bare) by-program then None
+    else some-text bare
+
+by-program: List String
+by-program = ["<", "Caveat:", "[Request interrupted", "# AGENTS.md", "{\"task_id\":"]
+
+-- | What a person said when they turned down what an agent was about to do. The agent's
+-- program puts its own words before that, and sometimes after it.
+refusal: String -> Option String
+refusal text = do
+  said <-? after "the user said:\n" text
+  some-text (option/from said (before "\n\nNote: The user's next message" said))
+
+-- | Whether an answer is only made of choices that the agent offered.
+is-chosen: (offered: List String) -> String -> Bool
+is-chosen offered answer =
+  list/elem answer offered
+    || list/all (\letter -> letter == ',' || unicode/is-space letter) (string/unpack (list/foldl without answer offered))
+
+without: String -> String -> String
+without text part = if part == "" then text else string/join (scan/string-split-on part text) ""
+
+some-text: String -> Option String
+some-text text = let bare = stripped text in if bare == "" then None else Some bare
+
+-- | A text without white space around it. What was pasted can have a no-break space there,
+-- which `string-rstrip` leaves at the end.
+stripped: String -> String
+stripped text =
+  let
+    bare = scan/string-drop-while unicode/is-space (scan/string-rstrip text)
+    raw = string/to-bytes bare
+    last = nat/saturating-sub (bytes/len raw) 1
+    is-ascii = if last < bytes/len raw then bytes/get raw last < 128 else True
+  in if is-ascii then bare else string/pack (list/reverse (past-space (list/reverse (string/unpack bare))))
+
+past-space: List Char -> List Char
+past-space letters = case letters of
+  first : rest | unicode/is-space first -> past-space rest
+  _ -> letters
+
+-- | What stands between the first of one mark and the next of another.
+between: String -> String -> String -> Option String
+between open close text = do
+  rest <-? after open text
+  before close rest
+
+after: String -> String -> Option String
+after mark text = do
+  start <-? scan/string-index-of mark text
+  Some (scan/string-drop (wrapping-add-u64 start (length mark)) text)
+
+before: String -> String -> Option String
+before mark text = do
+  end <-? scan/string-index-of mark text
+  Some (scan/string-take end text)
+
+length: String -> U64
+length text = wrapping-i64-to-u64 (string/byte-length-i64 text)

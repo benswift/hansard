@@ -1,0 +1,54 @@
+-- Times and days as the place where the program runs has them. A time is in milliseconds
+-- since 1970.
+import data/option as option
+import data/result as result
+import data/time/date as date
+import data/time/date (Date)
+import data/time/date-time as date-time
+import data/time/timestamp (Timestamp)
+import data/time/timestamp as timestamp
+import data/time/zone as zone
+import data/time/zone (Zone)
+import effect/clock as clock
+import effect/env as env
+import effect/time/zone (tzdb-lookup, tzdb-system, system-time)
+import text/time/zoned (timestamp-strftime-at)
+
+export here, now, shown, today, midnight, days-before
+
+-- | The zone that the environment variable `TZ` names, or else the system's.
+here: [IO] Zone
+here = do
+  chosen <- env/lookup "TZ"
+  case chosen of
+    Ok (Some name) | name /= "" -> do
+      found <- tzdb-lookup tzdb-system name
+      case found of
+        Ok known -> known
+        Err _ -> zone/utc
+    _ -> system-time
+
+now: [IO] I64
+now = do
+  nanoseconds <- clock/wall-ns
+  wrapping-u64-to-i64 (div-u64 nanoseconds 1000000)
+
+-- | A time to the minute.
+shown: Zone -> I64 -> String
+shown place time =
+  let moment = moment-at time
+  in result/from "" (timestamp-strftime-at (zone/offset-at place moment) "%Y-%m-%d %H:%M" moment)
+
+today: Zone -> (now: I64) -> Date
+today place time = date-time/date-part (zone/to-datetime place (moment-at time))
+
+-- | When a day starts.
+midnight: Zone -> Date -> I64
+midnight place day =
+  result/from 0 (map timestamp/to-unix-millis (zone/to-timestamp-compatible place (date-time/from-date day)))
+
+days-before: I64 -> Date -> Date
+days-before count day = option/from date/min (date/add-days (wrapping-sub-i64 0 count) day)
+
+moment-at: I64 -> Timestamp
+moment-at time = option/from timestamp/epoch (timestamp/from-unix-millis time)

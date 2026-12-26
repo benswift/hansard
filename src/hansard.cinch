@@ -1,0 +1,223 @@
+-- hansard: a record of what was typed to coding agents, and a search for it.
+import data/int as int
+import data/list as list
+import data/option as option
+import data/string (concat-all)
+import data/string as string
+import data/time/date (Date)
+import data/time/zone (Zone)
+import effect/env as env
+import effect/process as process
+import sqlite as sqlite
+import sqlite (Conn, ReadWrite)
+import text/option-parser as options
+import text/option-parser (OptSpec, ConvFlag, ConvInt, ConvString, ParsedOptions, Spec)
+import text/option-parser (AmbiguousOption, InvalidValue, MissingArgument, UnexpectedValue, UnknownOption)
+import text/time/iso as iso
+
+import clock as clock
+import console (print, complain)
+import find as find
+import find (Asked)
+import hosts as hosts
+import index/store as store
+import logs/tree as tree
+import machine as machine
+import problem as problem
+import problem (Problem, NoLogs)
+import update as update
+import update (Changes)
+
+main: [IO] Int
+main = do
+  given <- process/args
+  home <- env/lookup "HOME"
+  case (given, home) of
+    (Ok words, Ok (Some place)) | place /= "" -> run place words
+    _ -> mistaken "HOME isn't set"
+
+run: (home: String) -> List String -> [IO] Int
+run home given = case given of
+  [] -> do
+    complain help
+    2
+  _ | any (\word -> list/elem word ["help", "--help", "-h"]) (list/take 1 given) || any (\word -> word == "--help" || word == "-h") given -> do
+    print help
+    0
+  "update" : words -> with-options update-options words (update-index home)
+  "find" : words -> with-options find-options words (find-sessions home)
+  "--version" : _ -> do
+    print "hansard 0.1.0"
+    0
+  other : _ -> mistaken (string/concat "there's no command " other)
+
+with-options: List Spec -> List String -> (ParsedOptions -> [IO] Int) -> [IO] Int
+with-options specs words act = case options/parse-options specs words of
+  Err wrong -> mistaken (case wrong of
+    UnknownOption word -> string/concat "there's no option " word
+    MissingArgument name -> concat-all ["--", name, " needs a value"]
+    InvalidValue name value -> concat-all ["--", name, " needs a number, not ", value]
+    AmbiguousOption start names -> concat-all ["--", start, " could be --", string/join names " or --"]
+    UnexpectedValue name -> concat-all ["--", name, " takes no value"])
+  Ok given -> act given
+
+mistaken: String -> [IO] Int
+mistaken what = do
+  complain (concat-all ["hansard: ", what, ". See `hansard help`"])
+  2
+
+failed: Problem -> [IO] Int
+failed what = do
+  complain (concat-all ["hansard: ", problem/explain what])
+  1
+
+help: String
+help = concat-all
+  [ "hansard keeps a record of what people typed to Claude Code and Codex, and searches it.\n\n"
+  , "hansard update    read what's new in ~/claude-logs and ~/codex-logs\n"
+  , options/option-help update-options
+  , "\n\nIt fails if a host has sent nothing for so many days.\n\n"
+  , "hansard find TERM...    the latest sessions in which a person typed every TERM\n"
+  , options/option-help find-options
+  , "\n\nThe terms can be in different prompts, in small letters or capitals. A date is a day\n"
+  , "where you are, such as 2026-12-01. A search reads what's new first." ]
+
+-- Updating
+
+update-options: List Spec
+update-options =
+  [ OptSpec None "archive" ConvFlag "read ~/zed-logs too, which nothing is added to"
+  , OptSpec None "stale-days" ConvInt "7 if you don't say" ]
+
+update-index: (home: String) -> ParsedOptions -> [IO] Int
+update-index home given = do
+  -- Without this, a disk that isn't there would empty the index
+  there <- tree/are-there home tree/growing
+  if not there then failed NoLogs else update-in home given
+
+update-in: (home: String) -> ParsedOptions -> [IO] Int
+update-in home given = do
+  place <- store/location home
+  opened <- store/to-change place
+  case opened of
+    Err what -> failed what
+    Ok index -> do
+      let
+        trees = if options/flag-present given "archive" then list/append tree/growing tree/archived else tree/growing
+        days = option/from 7 (number "stale-days" given)
+      done <- update/update (borrow index) home trees
+      quiet <- hosts/silent (borrow index) home tree/growing days
+      sqlite/close index
+      case done of
+        Err what -> failed what
+        Ok changes -> do
+          print (summary place changes)
+          case quiet of
+            Err what -> failed what
+            Ok [] -> if changes.unread == 0 then 0 else 1
+            Ok silent -> do
+              complain (concat-all ["hansard: nothing has come in ", string/from-i64 days, " days from ", string/join silent ", ", ". What copies the logs has probably stopped there"])
+              1
+
+summary: (place: String) -> Changes -> String
+summary place changes = concat-all
+  [ "Read ", string/from-nat changes.read, " new or changed sessions and dropped ", string/from-nat changes.dropped
+  , ". There are ", string/from-i64 changes.total, " in ", place ]
+
+-- Finding
+
+find-options: List Spec
+find-options =
+  [ OptSpec (Some "p") "project" ConvString "a part of the project's name, such as `tea` for ~/projects/tea"
+  , OptSpec None "host" ConvString "the machine that they ran on"
+  , OptSpec None "since" ConvString "the first day"
+  , OptSpec None "until" ConvString "the day after the last"
+  , OptSpec None "days" ConvInt "only the last so many days"
+  , OptSpec (Some "n") "limit" ConvInt "how many to show, 10 if you don't say"
+  , OptSpec None "from" ConvString "the machine that you want to go on from, if it isn't this one"
+  , OptSpec None "skip" ConvString "a session to leave out, by default the one that this runs in" ]
+
+find-sessions: (home: String) -> ParsedOptions -> [IO] Int
+find-sessions home given = do
+  zone <- clock/here
+  now <- clock/now
+  here <- machine/host
+  running <- env/lookup "CLAUDE_CODE_SESSION_ID"
+  let
+    today = clock/today zone now
+    asked = Asked
+      { terms = options/positionals given
+      , project = text "project" given
+      , host = text "host" given
+      , since = None
+      , until = None
+      , most = option/from 10 (number "limit" given)
+      , skip = option/or-else (text "skip" given) (case running of
+          Ok known -> known
+          Err _ -> None)
+      , from = option/from here (text "from" given)
+      }
+  if list/is-empty asked.terms then mistaken "find needs a word to look for"
+    else case period zone today given of
+      Err what -> mistaken what
+      Ok (since, until) -> do
+        place <- store/location home
+        opened <- store/to-search place
+        case opened of
+          Err what -> failed what
+          Ok index -> do
+            read-news (borrow index) home
+            found <- find/find (borrow index) zone (Asked { ..asked, since, until })
+            sqlite/close index
+            case found of
+              Err what -> failed what
+              Ok [] -> do
+                complain "hansard: there's no such session"
+                1
+              Ok entries -> do
+                print (string/join entries "\n\n")
+                0
+
+-- | Read what's new in the logs, if they are here. If that fails, a search can still go on
+-- with what's in the index.
+read-news: Ref (Conn ReadWrite) -> (home: String) -> [IO] Unit
+read-news index home = do
+  there <- tree/are-there home tree/growing
+  if not there then () else do
+    done <- update/update index home tree/growing
+    case done of
+      Err what -> complain (concat-all ["hansard: ", problem/explain what])
+      Ok _ -> ()
+
+-- | When the days that were asked for start and end.
+period: Zone -> (today: Date) -> ParsedOptions -> Result String (Option I64, Option I64)
+period zone today given = do
+  since <-? day "since" given
+  until <-? day "until" given
+  let
+    recent = map (\days -> clock/midnight zone (clock/days-before days today)) (number "days" given)
+    first = map (clock/midnight zone) since
+  Ok (latest first recent, map (clock/midnight zone) until)
+
+latest: Option I64 -> Option I64 -> Option I64
+latest one two = case (one, two) of
+  (Some first, Some second) -> Some (if first < second then second else first)
+  _ -> option/or-else one two
+
+day: String -> ParsedOptions -> Result String (Option Date)
+day name given = case text name given of
+  None -> Ok None
+  Some written -> case iso/date-from-string written of
+    Ok found -> Ok (Some found)
+    Err _ -> Err (concat-all ["--", name, " needs a date such as 2026-12-01, not ", written])
+
+text: String -> ParsedOptions -> Option String
+text name given = do
+  value <-? options/value given name
+  options/value-string value
+
+number: String -> ParsedOptions -> Option I64
+number name given = do
+  value <-? options/value given name
+  written <-? options/value-int value
+  int/checked-to-i64 written

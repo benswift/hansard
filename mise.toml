@@ -1,0 +1,80 @@
+[tools]
+rust = "1.100.1"
+python = "3.14"
+uv = "latest"
+shellcheck = "latest"
+
+# The amalgamation, which tools/setup.sh compiles. The address has the year of the release and
+# SQLite's own form of the number, so the version here is both: 2026.3550000 is 3.55.0.
+[tools."http:sqlite"]
+version = "latest"
+url = 'https://sqlite.org/{{ version | replace(from=".", to="/sqlite-amalgamation-") }}.zip'
+version_list_url = "https://sqlite.org/download.html"
+version_regex = 'PRODUCT,[\d.]+,(\d+/sqlite-amalgamation-\d+)\.zip'
+version_expr = 'map(versions, { replace(#, "/sqlite-amalgamation-", ".") })'
+
+[env]
+_.path = [
+  ".work/llvm/usr/lib/llvm-21/bin",
+  "/usr/lib/llvm-21/bin",
+  ".work/cinch/seed/target/release",
+]
+
+[tasks.setup]
+description = "Fetch and build the compiler, SQLite and cinch-sqlite"
+run = "sh tools/setup.sh"
+
+[tasks.sql]
+description = "Check the SQL of the index, and write what the compiler has to know of it"
+run = "sh tools/sql.sh"
+
+[tasks.check]
+description = "Type-check every module"
+depends = ["sql"]
+run = "sh tools/module.sh $(find src -name '*.cinch' | sed 's|^src/||; s|\\.cinch$||' | grep -v '^build/')"
+
+[tasks.build]
+description = "Build the optimised program as .work/hansard"
+depends = ["sql"]
+run = "sh tools/build.sh hansard"
+
+[tasks.install]
+description = "Build it, and install it in ~/.local/bin"
+run = [
+  { task = "build" },
+  "mkdir -p ~/.local/bin && install .work/hansard ~/.local/bin/hansard",
+]
+
+[tasks.test]
+description = "Test the program on made-up logs"
+depends = ["sql"]
+run = [
+  "sh tools/build.sh --quick hansard .work/hansard-test",
+  "cd tests && uv run pytest -q",
+]
+
+[tasks."test:memory"]
+description = "Run the same tests with memory overwritten when it's freed"
+env = { CINCH_RC_DEBUG = "1" }
+run = [{ task = "test" }]
+
+[tasks."test:optimised"]
+description = "Run the same tests with the optimised program"
+depends = ["build"]
+env = { HANSARD = "{{config_root}}/.work/hansard" }
+run = "cd tests && uv run pytest -q"
+
+[tasks."test:long"]
+description = "Compare many more random logs, for some minutes"
+depends = ["build"]
+env = { HANSARD = "{{config_root}}/.work/hansard" }
+run = "cd tests && uv run pytest -q --hypothesis-profile=long test_reading.py"
+
+[tasks.lint]
+description = "Check the shell scripts, the Python code, the SQL and the imports of the Cinch code"
+run = [
+  "shellcheck tools/*.sh",
+  "sh tools/sql.sh --check",
+  "cd tests && uv run ruff check --config pyproject.toml . ../tools && uv run ruff format --config pyproject.toml --check . ../tools && uv run ty check .",
+  "uv run tools/imports.py",
+]

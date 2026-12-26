@@ -1,0 +1,193 @@
+-- `hansard update`: read what's new in the logs.
+import algebra/semigroup
+import data/bytes as bytes
+import data/hash-map (HashMap)
+import data/hash-map as hash-map
+import data/list as list
+import data/nat as nat
+import data/option as option
+import data/path as path
+import data/result (map-err)
+import data/string (concat-all)
+import data/string as string
+import effect/file as file
+import sqlite as sqlite
+import sqlite (Conn, ReadWrite)
+import text/scan as scan
+
+import console (complain)
+import folding (folded)
+import index/sql as sql
+import index/sql (KnownRow, SessionAtRow, PutSessionParams, AddPromptParams)
+import logs/session as session
+import logs/session (Told)
+import logs/tree as tree
+import logs/tree (Source, Tree)
+import problem as problem
+import problem (Problem, Database, Unreadable, Wrong)
+
+export Changes (..), update
+
+-- | What an update did.
+data Changes = { read: Nat, dropped: Nat, unread: Nat, total: I64 }
+
+-- | Bring the index up to date with some trees. A file that can't be read is reported, and
+-- counts as `unread`.
+update: Ref (Conn ReadWrite) -> (home: String) -> List Tree -> [IO] Result Problem Changes
+update index home trees = do
+  -- In this order, a session that another update has just stored can't look as if it's gone
+  asked <- sqlite/query index sql/known ()
+  known <-? map-err Database asked
+  found <-? sources home trees []
+  let
+    before = list/foldl (\map row -> hash-map/insert row.path row map) hash-map/empty known
+    there = list/foldl (\map one -> hash-map/insert one.path () map) hash-map/empty found
+    fresh = list/filter (\one -> is-new one (hash-map/lookup one.path before)) found
+    agents = map (\one -> one.agent) trees
+    gone = list/filter (\row -> list/elem row.agent agents && option/is-none (hash-map/lookup row.path there)) known
+  unread <-? take-in-all index home fresh 0
+  forgotten <- sqlite/transaction index (\_ -> sqlite/exec-each index sql/drop-session (map (\row -> row.id) gone))
+  _ <-? map-err Database forgotten
+  counted <- sqlite/query-one index sql/count-sessions ()
+  total <-? map-err Database counted
+  Ok (Changes { read = nat/saturating-sub (list/length-nat fresh) unread, dropped = list/length-nat gone, unread, total })
+
+sources: (home: String) -> List Tree -> List Source -> [IO] Result Problem (List Source)
+sources home trees found = case trees of
+  [] -> Ok found
+  one : rest -> do
+    more <-? tree/sources home one
+    sources home rest (more <> found)
+
+is-new: Source -> Option KnownRow -> Bool
+is-new source before = case before of
+  None -> True
+  Some row -> row.size /= source.size || row.written /= source.written
+
+take-in-all: Ref (Conn ReadWrite) -> (home: String) -> List Source -> Nat -> [IO] Result Problem Nat
+take-in-all index home fresh unread = case fresh of
+  [] -> Ok unread
+  one : rest -> do
+    outcome <- sqlite/transaction index (\_ -> take-in index home one)
+    case outcome of
+      Ok _ -> take-in-all index home rest unread
+      Err (Unreadable place why) -> do
+        complain (problem/explain (Unreadable place why))
+        take-in-all index home rest (unread + 1)
+      Err other -> Err other
+
+-- | Read a file, or what was added to it. It's read again from the start if the bytes before
+-- that aren't the same any more.
+take-in: Ref (Conn ReadWrite) -> (home: String) -> Source -> [IO] Result Problem Unit
+take-in index home source = do
+  asked <- sqlite/query-opt index sql/session-at source.path
+  before <-? map-err Database asked
+  let place = concat-all [home, "/", source.path]
+  case before of
+    Some row | row.read > 0 && row.read <= source.size -> do
+      let
+        again = if row.read < 4096 then row.read else 4096
+        start = wrapping-sub-i64 row.read again
+        seen = option/from 0 (nat/checked-from-i64 again)
+      raw <-? contents place start source.size
+      if mark raw seen == row.mark
+        then keep index source (Some row.id) start raw (session/listen source.tree.shape raw seen (told row))
+        else from-start index source place
+    _ -> from-start index source place
+
+from-start: Ref (Conn ReadWrite) -> Source -> (place: String) -> [IO] Result Problem Unit
+from-start index source place = do
+  raw <-? contents place 0 source.size
+  keep index source None 0 raw (session/listen source.tree.shape raw 0 session/nothing)
+
+-- | What stands for the last 4096 bytes before an offset.
+mark: Bytes -> (end: Nat) -> Bytes
+mark raw end =
+  let stop = if end <= bytes/len raw then end else bytes/len raw
+  in bytes/sha256-bytes (slice raw (nat/saturating-sub stop 4096) stop)
+
+slice: Bytes -> Nat -> Nat -> Bytes
+slice raw from to =
+  if from <= to && to <= bytes/len raw then
+      let
+        out = bytes/new (to - from)
+        _ = bytes/copy-range out raw 0 from (to - from)
+      in out
+    else bytes/new 0
+
+-- | The bytes of a file between two offsets.
+contents: (place: String) -> (from: I64) -> (to: I64) -> [IO] Result Problem Bytes
+contents place from to = do
+  opened <- file/open (path/from-string place)
+  case opened of
+    Err why -> Err (Unreadable place why)
+    Ok log -> do
+      raw <- file/read-at log (wrapping-i64-to-u64 from) (wrapping-i64-to-u64 (wrapping-sub-i64 to from))
+      closed <- file/close log
+      ignore closed
+      map-err (Unreadable place) raw
+
+told: SessionAtRow -> Told
+told row = Told
+  { cwd = row.cwd
+  , branch = row.branch
+  , repository = row.repository
+  , version = row.version
+  , interactive = map (\code -> code == 1) row.interactive
+  , name = row.name
+  , title = row.title
+  , started = row.started
+  , ended = row.ended
+  , records = row.records
+  , prompts = []
+  }
+
+-- | Store what the lines said. `start` is where `raw` begins in the file, and `end` is where
+-- the next line will start in `raw`.
+keep: Ref (Conn ReadWrite) -> Source -> (before: Option I64) -> (start: I64) -> (raw: Bytes) -> (Told, Nat) -> [IO] Result Problem Unit
+keep index source before start raw (now, end) = do
+  put <- sqlite/query-one index sql/put-session (PutSessionParams
+    { path = source.path
+    , agent = source.tree.agent
+    , host = source.host
+    , folder = source.folder
+    , uuid = source.uuid
+    , cwd = now.cwd
+    , project = map project now.cwd
+    , branch = now.branch
+    , repository = now.repository
+    , version = now.version
+    , interactive = map (\person -> if person then 1 else 0) now.interactive
+    , name = now.name
+    , title = now.title
+    , started = now.started
+    , ended = now.ended
+    , records = now.records
+    , size = source.size
+    , written = source.written
+    , read = wrapping-add-i64 start (option/from 0 (nat/checked-to-i64 end))
+    , mark = mark raw end
+    })
+  id <-? map-err Database put
+  let is-program = now.interactive == Some False
+  cleared <- if option/is-none before || is-program then sqlite/exec index sql/forget-prompts id else Ok ()
+  _ <-? map-err Database cleared
+  asked <- sqlite/query-one index sql/last-prompt id
+  last <-? map-err Database asked
+  let prompts = if is-program then [] else list/reverse now.prompts
+  added <- sqlite/exec-each index sql/add-prompt (numbered id last prompts)
+  map-err Database added
+
+numbered: (session: I64) -> (last: I64) -> List String -> List AddPromptParams
+numbered session last prompts = case prompts of
+  [] -> []
+  text : rest ->
+    let number = wrapping-add-i64 last 1
+    in AddPromptParams { session, number, text, folded = folded text } : numbered session number rest
+
+-- | A folder with `~` for somebody's home folder, so that a project has one name on every
+-- machine.
+project: String -> String
+project cwd = case scan/string-split-on "/" cwd of
+  "" : top : _ : rest | top == "home" || top == "Users" -> string/join ("~" : rest) "/"
+  _ -> cwd

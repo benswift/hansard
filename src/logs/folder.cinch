@@ -1,0 +1,62 @@
+-- The names in a folder, in any order.
+--
+-- The library's `fs/list` sorts them by insertion, which is slow for thousands of sessions.
+-- It also fails if one of the names isn't valid text. These are the functions of Cinch's
+-- runtime that it uses.
+import data/bytes as bytes
+import data/nat as nat
+import data/option as option
+import data/path as path
+import data/string as string
+import effect/fs as fs
+
+export names
+
+foreign import ccall "cinch_buf_new" buffer-new: [IO] I64
+foreign import ccall "cinch_buf_free" buffer-free: I64 -> [IO] I64
+foreign import ccall "cinch_buf_push" buffer-push: I64 -> I64 -> [IO] I64
+foreign import ccall "cinch_buf_len" buffer-length: I64 -> [IO] I64
+foreign import ccall "cinch_buf_get" buffer-get: I64 -> I64 -> [IO] I64
+foreign import ccall "cinch_fs_dir_open" folder-open: I64 -> [IO] I64
+foreign import ccall "cinch_fs_dir_next" folder-next: I64 -> I64 -> [IO] I64
+foreign import ccall "cinch_fs_dir_close" folder-close: I64 -> [IO] I64
+
+-- | The names in a folder, without those that aren't valid text.
+names: String -> [IO] Result fs/Error (List String)
+names place = do
+  buffer <- buffer-new
+  _ <- fill buffer (string/to-bytes place) 0
+  folder <- folder-open buffer
+  found <- (if folder > 0 then all-names folder buffer [] else fs/list (path/from-string place))
+  _ <- buffer-free buffer
+  found
+
+fill: I64 -> Bytes -> (at: Nat) -> [IO] I64
+fill buffer raw at =
+  if at < bytes/len raw then do
+      _ <- buffer-push buffer (nat/to-i64 (bytes/get raw at))
+      fill buffer raw (at + 1)
+    else 0
+
+#[diverges]
+all-names: I64 -> I64 -> List String -> [IO] Result fs/Error (List String)
+all-names folder buffer found = do
+  more <- folder-next folder buffer
+  if more > 0 then do
+      size <- buffer-length buffer
+      name <- content buffer (bytes/new (option/from 0 (nat/checked-from-i64 size))) 0
+      all-names folder buffer (case string/from-bytes name of
+        Some valid -> valid : found
+        None -> found)
+    else do
+      _ <- folder-close folder
+      if more == 0 then Ok found else Err fs/IoError
+
+content: I64 -> Bytes -> (at: Nat) -> [IO] Bytes
+content buffer out at =
+  if at < bytes/len out then do
+      byte <- buffer-get buffer (nat/to-i64 at)
+      if 0 <= byte && byte <= 255 then (case bytes/set out at (nat/from-i64 byte) of
+          _ -> content buffer out (at + 1))
+        else out
+    else out

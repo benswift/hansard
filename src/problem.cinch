@@ -1,0 +1,38 @@
+-- What can go wrong, and how to say it.
+import data/string (concat-all)
+import effect/fs as fs
+import sqlite as sqlite
+import sqlite (Error, FromError, from-error)
+
+export Problem (..), explain, because
+
+data Problem
+  | NoIndex
+  | NoLogs
+  | Foreign String
+  -- ^ a database that another program made
+  | Database Error
+  | Unreadable String fs/Error
+  | Wrong String
+
+instance FromError Problem
+  from-error failure = Database failure
+
+explain: Problem -> String
+explain problem = case problem of
+  NoIndex -> "there's no index yet. `hansard update` makes it, on the machine that has the logs"
+  NoLogs -> "there are no logs here, neither in ~/claude-logs nor in ~/codex-logs"
+  Foreign place -> concat-all [place, " is another program's database"]
+  Database failure -> concat-all ["the index: ", sqlite/message failure]
+  Unreadable place why -> concat-all [place, ": ", because why]
+  Wrong words -> words
+
+because: fs/Error -> String
+because why = case why of
+  fs/NotFound -> "there's no such file"
+  fs/PermissionDenied -> "permission denied"
+  fs/AlreadyExists -> "it exists already"
+  fs/NotADirectory -> "it isn't a folder"
+  fs/IsADirectory -> "it's a folder"
+  fs/InvalidName -> "that isn't a valid name"
+  fs/IoError -> "it can't be read"

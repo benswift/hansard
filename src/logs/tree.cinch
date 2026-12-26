@@ -1,0 +1,140 @@
+-- The logs on this machine: a tree of folders for each agent, with a folder for each host at
+-- the top. Something else copies them here.
+import data/list as list
+import data/nat as nat
+import data/option as option
+import data/path as path
+import data/string (concat-all)
+import data/string as string
+import data/uuid as uuid
+import effect/file as file
+import effect/fs as fs
+
+import logs/folder as folder
+import logs/session (Shape, Claude, Codex)
+import problem (Problem, Unreadable)
+
+export Tree (..), Source (..), growing, archived, are-there, sources, hosts
+
+data Tree =
+  { agent: String
+  , folder: String
+  -- ^ below the home folder
+  , depth: Nat
+  -- ^ how many folders lead to a file, with the host's
+  , shape: Shape
+  }
+
+-- | A session's file.
+data Source =
+  { tree: Tree
+  , path: String
+  -- ^ below the home folder
+  , host: String
+  , folder: String
+  -- ^ what the path has between the host and the file
+  , uuid: String
+  , size: I64
+  , written: I64
+  -- ^ when it last changed, in nanoseconds since 1970
+  }
+
+-- | `HOST/PROJECT/UUID.jsonl` and `HOST/YYYY/MM/DD/rollout-TIME-UUID.jsonl`. Claude Code
+-- has the logs of subagents further down. They aren't sessions, so nothing looks there.
+growing: List Tree
+growing =
+  [ Tree { agent = "claude", folder = "claude-logs", depth = 2, shape = Claude }
+  , Tree { agent = "codex", folder = "codex-logs", depth = 4, shape = Codex } ]
+
+-- | Trees that nothing is added to any more.
+archived: List Tree
+archived = [Tree { agent = "zed", folder = "zed-logs", depth = 2, shape = Claude }]
+
+-- | Whether any of the trees is there.
+are-there: (home: String) -> List Tree -> [IO] Bool
+are-there home trees = case trees of
+  [] -> False
+  one : rest -> do
+    state <- file/fs-stat (path/from-string (concat-all [home, "/", one.folder]))
+    case state of
+      Ok known | file/stat-is-dir known -> True
+      _ -> are-there home rest
+
+-- | The files of a tree. There are none if the tree isn't there.
+sources: (home: String) -> Tree -> [IO] Result Problem (List Source)
+sources home tree = below home tree tree.depth [] []
+
+-- | Add the files that are so many folders down from one. `names` has the folders on the way
+-- there, the last one first.
+below: (home: String) -> Tree -> (depth: Nat) -> (names: List String) -> List Source -> [IO] Result Problem (List Source)
+below home tree depth names found = do
+  listed <-? entries (string/join (home : tree.folder : list/reverse names) "/")
+  if depth == 0 then files home tree names listed found else folders home tree (depth - 1) names listed found
+
+folders: (home: String) -> Tree -> (depth: Nat) -> (names: List String) -> (listed: List String) -> List Source -> [IO] Result Problem (List Source)
+folders home tree depth names listed found = case listed of
+  [] -> Ok found
+  one : rest -> do
+    more <-? below home tree depth (one : names) found
+    folders home tree depth names rest more
+
+files: (home: String) -> Tree -> (names: List String) -> (listed: List String) -> List Source -> [IO] Result Problem (List Source)
+files home tree names listed found = case listed of
+  [] -> Ok found
+  one : rest ->
+    if not (string/has-suffix ".jsonl" one) then files home tree names rest found else do
+      let
+        way = list/reverse names
+        path = string/join (tree.folder : list/append way [one]) "/"
+        place = concat-all [home, "/", path]
+      state <- file/fs-stat (path/from-string place)
+      case state of
+        -- Nothing has been said in it yet
+        Ok known | file/stat-size known == 0 -> files home tree names rest found
+        Ok known -> files home tree names rest (Source
+          { tree
+          , path
+          , host = option/from "" (list/head way)
+          , folder = string/join (list/drop 1 way) "/"
+          , uuid = uuid-of (path/stem (path/from-string one))
+          , size = wrapping-u64-to-i64 (file/stat-size known)
+          , written = file/stat-mtime-ns known
+          } : found)
+        -- It was only there for a moment
+        Err fs/NotFound -> files home tree names rest found
+        Err why -> Err (Unreadable place why)
+
+-- | The session's number, which Codex puts after the time.
+uuid-of: (stem: String) -> String
+uuid-of stem =
+  let last = string/slice-bytes stem (nat/saturating-sub (string/byte-length stem) 36) (string/byte-length stem)
+  in case uuid/parse last of
+    Ok _ -> last
+    Err _ -> stem
+
+-- | The names in a folder. Anything else has none.
+entries: String -> [IO] Result Problem (List String)
+entries place = do
+  listed <- folder/names place
+  case listed of
+    Ok names -> Ok names
+    Err fs/NotFound -> Ok []
+    Err fs/NotADirectory -> Ok []
+    Err why -> Err (Unreadable place why)
+
+-- | The hosts that have a folder in a tree.
+hosts: (home: String) -> Tree -> [IO] Result Problem (List String)
+hosts home tree = do
+  let top = concat-all [home, "/", tree.folder, "/"]
+  names <-? entries top
+  Ok (only-folders top names)
+
+only-folders: String -> List String -> [IO] List String
+only-folders top names = case names of
+  [] -> []
+  one : rest -> do
+    state <- file/fs-stat (path/from-string (string/concat top one))
+    others <- only-folders top rest
+    case state of
+      Ok known | file/stat-is-dir known && not (string/has-prefix "." one) -> one : others
+      _ -> others
