@@ -125,7 +125,7 @@ to-search place = do
 -- | Whether a database has the tables of this version. A new file has none.
 is-current: forall access. Ref (Conn access) -> (place: String) -> [IO] Result Problem Bool
 is-current database place = do
-  asked <- sqlite/query-one database sql/identity ()
+  asked <- sqlite/query-unique database sql/identity ()
   known <-? map-err Database asked
   if known.tables > 0 && known.application /= sql/application then Err (Foreign place)
     else Ok (known.tables > 0 && known.version == sql/version)

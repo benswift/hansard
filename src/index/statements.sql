@@ -1,13 +1,12 @@
 -- The statements of the index. The compiler makes a typed value of each: see sql.cinch.
 
 -- name: identity
--- gives: application INTEGER, version INTEGER, tables INTEGER
+-- gives: application INTEGER, version INTEGER
 SELECT application_id AS application, user_version AS version, (SELECT count(*) FROM sqlite_master) AS tables
 FROM pragma_application_id, pragma_user_version;
 
 -- What drops all of the tables, whichever version made them
 -- name: clearing
--- gives: TEXT
 SELECT coalesce(group_concat(format('DROP TABLE IF EXISTS "%w";', name), ''), '')
 FROM sqlite_schema
 WHERE type = 'table' AND name NOT LIKE 'sqlite^_%' ESCAPE '^';
@@ -35,11 +34,9 @@ RETURNING id;
 DELETE FROM prompt WHERE session = :session;
 
 -- name: last-prompt
--- gives: INTEGER
 SELECT coalesce(max(number), 0) FROM prompt WHERE session = :session;
 
 -- name: add-prompt
--- takes: session INTEGER, number INTEGER, text TEXT, folded TEXT
 INSERT INTO prompt (session, number, text, folded)
 SELECT :session, :number, :text, :folded
 WHERE NOT EXISTS (SELECT * FROM prompt WHERE session = :session AND text = :text);
@@ -51,7 +48,6 @@ DELETE FROM session WHERE id = :id;
 SELECT count(*) FROM session;
 
 -- name: latest
--- gives: ended INTEGER?
 SELECT host, max(ended) AS ended FROM session GROUP BY host;
 
 -- Searching
@@ -60,8 +56,6 @@ SELECT host, max(ended) AS ended FROM session GROUP BY host;
 -- texts from `folding/folded`. A log from before Claude Code said who ran it counts as a
 -- person's. A session that went on for days counts for each of them.
 -- name: matching
--- takes: terms TEXT, skip TEXT?, host TEXT?, project TEXT?, since INTEGER?, until INTEGER?
--- gives: project TEXT, title TEXT?
 SELECT id, agent, uuid, host, cwd, started, ended, coalesce(project, folder) AS project, coalesce(name, title) AS title
 FROM session
 WHERE interactive IS NOT 0
@@ -78,5 +72,4 @@ ORDER BY ended DESC, id DESC
 LIMIT :most;
 
 -- name: first-with
--- takes: session INTEGER, term TEXT
 SELECT text FROM prompt WHERE session = :session AND instr(folded, :term) > 0 ORDER BY number LIMIT 1;
