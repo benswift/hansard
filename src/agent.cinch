@@ -1,0 +1,21 @@
+-- The programs whose logs this reads.
+import sqlite (Stored)
+
+export Agent (..)
+
+data Agent
+  | Claude
+  | Codex
+  | Zed
+  deriving (Eq)
+
+instance Stored Agent String
+  to-stored agent = case agent of
+    Claude -> "claude"
+    Codex -> "codex"
+    Zed -> "zed"
+  from-stored name = case name of
+    "claude" -> Some Claude
+    "codex" -> Some Codex
+    "zed" -> Some Zed
+    _ -> None

@@ -9,16 +9,13 @@ import data/time/timestamp as timestamp
 import text/json as json
 import text/time/iso as iso
 
+import agent (Agent, Claude, Codex, Zed)
+import clock (Time)
 import logs/fields as fields
 import logs/fields (Field, Place)
 import logs/typed as typed
 
-export Shape (..), Told (..), nothing, listen, moment
-
--- | How an agent writes its logs.
-data Shape
-  | Claude
-  | Codex
+export Told (..), nothing, listen, moment
 
 -- | What's known of a session. The first line that says something counts, but the last one for
 -- the title and the end.
@@ -33,9 +30,8 @@ data Told =
   -- ^ what a person called it
   , title: Option String
   -- ^ what the agent called it
-  , started: Option I64
-  -- ^ in milliseconds since 1970
-  , ended: Option I64
+  , started: Option Time
+  , ended: Option Time
   , records: I64
   , prompts: List String
   -- ^ what a person typed, the last one first
@@ -46,11 +42,11 @@ nothing = Told { cwd = None, branch = None, repository = None, version = None, i
 
 -- | Go on with what's known, from the lines after an offset. Beside what's known then, it
 -- gives the offset to go on from next time. That leaves out a last line that isn't whole yet.
-listen: Shape -> Bytes -> (at: Nat) -> Told -> (Told, Nat)
-listen shape all at told = lines shape all at None told
+listen: Agent -> Bytes -> (at: Nat) -> Told -> (Told, Nat)
+listen agent all at told = lines agent all at None told
 
-lines: Shape -> Bytes -> (at: Nat) -> (latest: Option Place) -> Told -> (Told, Nat)
-lines shape all at latest told =
+lines: Agent -> Bytes -> (at: Nat) -> (latest: Option Place) -> Told -> (Told, Nat)
+lines agent all at latest told =
   if at < bytes/len all then
       let
         size = bytes/len all
@@ -62,10 +58,11 @@ lines shape all at latest told =
           let
             time = fields/field all "timestamp" found
             now = Told { ..told, records = wrapping-add-i64 told.records 1, started = option/or-else told.started (moment all time) }
-          in lines shape all next (option/or-else time latest) (case shape of
+          in lines agent all next (option/or-else time latest) (case agent of
             Claude -> claude all found now
+            Zed -> claude all found now
             Codex -> codex all found now)
-        None -> if stop < size then lines shape all next latest told else (closed all latest told, at)
+        None -> if stop < size then lines agent all next latest told else (closed all latest told, at)
     else (closed all latest told, at)
 
 -- | Of all the times but the first, only the last one is worth reading.
@@ -73,12 +70,12 @@ closed: Bytes -> Option Place -> Told -> Told
 closed all latest told = if option/is-none latest then told else Told { ..told, ended = moment all latest }
 
 -- | A time such as `2026-12-26T05:28:39.123Z`.
-moment: Bytes -> Option Place -> Option I64
+moment: Bytes -> Option Place -> Option Time
 moment all time = do
   place <-? time
   written <-? fields/text all place
   case iso/timestamp-from-string-lenient written of
-    Ok found -> Some (timestamp/to-unix-millis found)
+    Ok found -> Some (Time (timestamp/to-unix-millis found))
     Err _ -> None
 
 -- Claude Code

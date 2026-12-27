@@ -3,9 +3,18 @@
 -- `mise run sql` checks both files with SQLite and writes sql.json. From that the compiler
 -- makes `schema`, the text of the first, and a value for each statement of the second: for
 -- `add-prompt`, one that takes an `AddPromptParams`.
+import sqlite (Stored)
 import sqlite/reflect
 
+import agent (Agent)
+import clock (Time)
+
 snapshot sql = "sql.json"
+
+-- | The number of a session.
+data SessionId
+  | SessionId I64
+  deriving (Stored)
 
 -- | What SQLite's `application_id` says in an index: "Hans".
 application: I64
@@ -13,4 +22,4 @@ application = 1214344819
 
 -- | Its `user_version`. An index with another one is made again.
 version: I64
-version = 1
+version = 2

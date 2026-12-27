@@ -18,7 +18,7 @@ import text/scan as scan
 import console (complain)
 import folding (folded)
 import index/sql as sql
-import index/sql (KnownRow, SessionAtRow, PutSessionParams, AddPromptParams)
+import index/sql (KnownRow, SessionAtRow, SessionId, PutSessionParams, AddPromptParams)
 import logs/session as session
 import logs/session (Told)
 import logs/tree as tree
@@ -91,14 +91,14 @@ take-in index home source = do
         seen = option/from 0 (nat/checked-from-i64 again)
       raw <-? contents place start source.size
       if mark raw seen == row.mark
-        then keep index source (Some row.id) start raw (session/listen source.tree.shape raw seen (told row))
+        then keep index source (Some row.id) start raw (session/listen source.tree.agent raw seen (told row))
         else from-start index source place
     _ -> from-start index source place
 
 from-start: Ref (Conn ReadWrite) -> Source -> (place: String) -> [IO] Result Problem Unit
 from-start index source place = do
   raw <-? contents place 0 source.size
-  keep index source None 0 raw (session/listen source.tree.shape raw 0 session/nothing)
+  keep index source None 0 raw (session/listen source.tree.agent raw 0 session/nothing)
 
 -- | What stands for the last 4096 bytes before an offset.
 mark: Bytes -> (end: Nat) -> Bytes
@@ -144,7 +144,7 @@ told row = Told
 
 -- | Store what the lines said. `start` is where `raw` begins in the file, and `end` is where
 -- the next line will start in `raw`.
-keep: Ref (Conn ReadWrite) -> Source -> (before: Option I64) -> (start: I64) -> (raw: Bytes) -> (Told, Nat) -> [IO] Result Problem Unit
+keep: Ref (Conn ReadWrite) -> Source -> (before: Option SessionId) -> (start: I64) -> (raw: Bytes) -> (Told, Nat) -> [IO] Result Problem Unit
 keep index source before start raw (now, end) = do
   put <- sqlite/query-one index sql/put-session (PutSessionParams
     { path = source.path
@@ -178,7 +178,7 @@ keep index source before start raw (now, end) = do
   added <- sqlite/exec-each index sql/add-prompt (numbered id last prompts)
   map-err Database added
 
-numbered: (session: I64) -> (last: I64) -> List String -> List AddPromptParams
+numbered: (session: SessionId) -> (last: I64) -> List String -> List AddPromptParams
 numbered session last prompts = case prompts of
   [] -> []
   text : rest ->

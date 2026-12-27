@@ -1,5 +1,4 @@
--- Times and days as the place where the program runs has them. A time is in milliseconds
--- since 1970.
+-- Times and days as the place where the program runs has them.
 import data/option as option
 import data/result as result
 import data/time/date as date
@@ -12,9 +11,15 @@ import data/time/zone (Zone)
 import effect/clock as clock
 import effect/env as env
 import effect/time/zone (tzdb-lookup, tzdb-system, system-time)
+import sqlite (Stored)
 import text/time/zoned (timestamp-strftime-at)
 
-export here, now, shown, today, midnight, days-before
+export Time (..), here, now, shown, is-before, today, midnight, days-before, days-since
+
+-- | In milliseconds since 1970.
+data Time
+  | Time I64
+  deriving (Stored)
 
 -- | The zone that the environment variable `TZ` names, or else the system's.
 here: [IO] Zone
@@ -28,27 +33,34 @@ here = do
         Err _ -> zone/utc
     _ -> system-time
 
-now: [IO] I64
+now: [IO] Time
 now = do
   nanoseconds <- clock/wall-ns
-  wrapping-u64-to-i64 (div-u64 nanoseconds 1000000)
+  Time (wrapping-u64-to-i64 (div-u64 nanoseconds 1000000))
 
 -- | A time to the minute.
-shown: Zone -> I64 -> String
+shown: Zone -> Time -> String
 shown place time =
   let moment = moment-at time
   in result/from "" (timestamp-strftime-at (zone/offset-at place moment) "%Y-%m-%d %H:%M" moment)
 
-today: Zone -> (now: I64) -> Date
+is-before: (one: Time) -> (other: Time) -> Bool
+is-before (Time one) (Time other) = one < other
+
+today: Zone -> (now: Time) -> Date
 today place time = date-time/date-part (zone/to-datetime place (moment-at time))
 
 -- | When a day starts.
-midnight: Zone -> Date -> I64
+midnight: Zone -> Date -> Time
 midnight place day =
-  result/from 0 (map timestamp/to-unix-millis (zone/to-timestamp-compatible place (date-time/from-date day)))
+  Time (result/from 0 (map timestamp/to-unix-millis (zone/to-timestamp-compatible place (date-time/from-date day))))
 
 days-before: I64 -> Date -> Date
 days-before count day = option/from date/min (date/add-days (wrapping-sub-i64 0 count) day)
 
-moment-at: I64 -> Timestamp
-moment-at time = option/from timestamp/epoch (timestamp/from-unix-millis time)
+-- | The time so many days before another, each with 24 hours.
+days-since: I64 -> (now: Time) -> Time
+days-since count (Time now) = Time (wrapping-sub-i64 now (wrapping-mul-i64 count 86400000))
+
+moment-at: Time -> Timestamp
+moment-at (Time time) = option/from timestamp/epoch (timestamp/from-unix-millis time)

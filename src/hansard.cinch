@@ -16,6 +16,7 @@ import text/option-parser (AmbiguousOption, InvalidValue, MissingArgument, Unexp
 import text/time/iso as iso
 
 import clock as clock
+import clock (Time)
 import console (print, complain)
 import find as find
 import find (Asked)
@@ -190,7 +191,7 @@ read-news index home = do
       Ok _ -> ()
 
 -- | When the days that were asked for start and end.
-period: Zone -> (today: Date) -> ParsedOptions -> Result String (Option I64, Option I64)
+period: Zone -> (today: Date) -> ParsedOptions -> Result String (Option Time, Option Time)
 period zone today given = do
   since <-? day "since" given
   until <-? day "until" given
@@ -199,9 +200,9 @@ period zone today given = do
     first = map (clock/midnight zone) since
   Ok (latest first recent, map (clock/midnight zone) until)
 
-latest: Option I64 -> Option I64 -> Option I64
+latest: Option Time -> Option Time -> Option Time
 latest one two = case (one, two) of
-  (Some first, Some second) -> Some (if first < second then second else first)
+  (Some first, Some second) -> Some (if clock/is-before first second then second else first)
   _ -> option/or-else one two
 
 day: String -> ParsedOptions -> Result String (Option Date)

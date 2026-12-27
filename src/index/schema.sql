@@ -4,7 +4,7 @@
 CREATE TABLE session (
   id INTEGER PRIMARY KEY,
   path TEXT NOT NULL UNIQUE,    -- below the home folder, as in `claude-logs/HOST/FOLDER/UUID.jsonl`
-  agent TEXT NOT NULL,          -- claude, codex or zed
+  agent TEXT NOT NULL CHECK (agent IN ('claude', 'codex', 'zed')),
   host TEXT NOT NULL,           -- the machine that it ran on
   folder TEXT NOT NULL,         -- what the path has between the host and the file
   uuid TEXT NOT NULL,

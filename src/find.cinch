@@ -12,10 +12,12 @@ import sqlite (Conn)
 import text/json as json
 import text/shellwords as shellwords
 
+import agent (Claude, Codex, Zed)
 import clock as clock
+import clock (Time)
 import folding (flat, folded)
 import index/sql as sql
-import index/sql (MatchingParams, MatchingRow, FirstWithParams)
+import index/sql (MatchingParams, MatchingRow, FirstWithParams, SessionId)
 import problem (Problem, Database)
 
 export Asked (..), find
@@ -26,8 +28,8 @@ data Asked =
   , project: Option String
   -- ^ a part of its name
   , host: Option String
-  , since: Option I64
-  , until: Option I64
+  , since: Option Time
+  , until: Option Time
   , most: I64
   , skip: Option String
   -- ^ a session to leave out
@@ -65,7 +67,7 @@ described index zone from terms found rows = case rows of
 
 -- | When a session was, such as `2026-12-01 09:30`, with its end too if that was on another
 -- day.
-span: Zone -> (started: I64) -> (ended: I64) -> String
+span: Zone -> (started: Time) -> (ended: Time) -> String
 span zone started ended =
   let
     first = clock/shown zone started
@@ -74,7 +76,7 @@ span zone started ended =
 
 -- | For each term, the part around it in the first prompt that has it. A prompt that has
 -- several is only shown once.
-quotes: forall access. Ref (Conn access) -> (session: I64) -> (terms: List String) -> (texts: List String) -> List String -> [IO] Result Problem (List String)
+quotes: forall access. Ref (Conn access) -> (session: SessionId) -> (terms: List String) -> (texts: List String) -> List String -> [IO] Result Problem (List String)
 quotes index session terms texts found = case terms of
   [] -> Ok (list/reverse found)
   term : rest -> do
@@ -101,6 +103,9 @@ command-for: (from: String) -> MatchingRow -> String
 command-for from row =
   let
     there = option/maybe "" (\cwd -> concat-all ["cd ", shellwords/escape cwd, " && "]) row.cwd
-    agent = if row.agent == "codex" then "codex resume " else "claude --resume "
+    agent = case row.agent of
+      Codex -> "codex resume "
+      Claude -> "claude --resume "
+      Zed -> "claude --resume "
     command = concat-all [there, agent, shellwords/escape row.uuid]
   in if row.host == from then command else concat-all ["ssh -t ", shellwords/escape row.host, " ", shellwords/escape command]

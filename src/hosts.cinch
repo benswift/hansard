@@ -23,6 +23,7 @@ import text/strconv as strconv
 import text/time/iso as iso
 
 import clock as clock
+import clock (Time)
 import index/sql as sql
 import logs/tree as tree
 import logs/tree (Tree)
@@ -40,7 +41,7 @@ silent index home trees days = do
   now <- clock/now
   let
     hosts = list/nub (list/sort listed)
-    limit = wrapping-sub-i64 now (wrapping-mul-i64 days 86400000)
+    limit = clock/days-since days now
     sessions = map (\row -> (row.host, row.ended)) latest
   checked home zone (clock/today zone now) limit sessions hosts []
 
@@ -51,14 +52,14 @@ with-folders home trees found = case trees of
     more <-? tree/hosts home one
     with-folders home rest (more <> found)
 
-checked: (home: String) -> Zone -> (today: Date) -> (limit: I64) -> List (String, Option I64) -> (hosts: List String) -> List String -> [IO] Result Problem (List String)
+checked: (home: String) -> Zone -> (today: Date) -> (limit: Time) -> List (String, Option Time) -> (hosts: List String) -> List String -> [IO] Result Problem (List String)
 checked home zone today limit sessions hosts found = case hosts of
   [] -> Ok (list/reverse found)
   host : rest -> do
     away <-? is-away home today host
     shipped <- last-ship home host
     let
-      late = \what time -> if time < limit then Some (concat-all [what, " ", clock/shown zone time]) else None
+      late = \what time -> if clock/is-before time limit then Some (concat-all [what, " ", clock/shown zone time]) else None
       complaint = case (shipped, option/from None (list/lookup host sessions)) of
         (Some time, _) -> late "last ship" time
         (None, Some time) -> late "newest session" time
@@ -68,12 +69,12 @@ checked home zone today limit sessions hosts found = case hosts of
       _ -> found)
 
 -- | When a host last copied its logs, if it says so.
-last-ship: (home: String) -> (host: String) -> [IO] Option I64
+last-ship: (home: String) -> (host: String) -> [IO] Option Time
 last-ship home host = do
   raw <- fs/read (path/from-string (concat-all [home, "/claude-logs/", host, "/.last-ship"]))
   case raw of
     Ok written -> case strconv/parse-int (scan/string-strip (option/from "" (string/from-bytes written))) 10 64 of
-      Ok seconds -> Some (wrapping-mul-i64 seconds 1000)
+      Ok seconds -> Some (Time (wrapping-mul-i64 seconds 1000))
       Err _ -> None
     Err _ -> None
 

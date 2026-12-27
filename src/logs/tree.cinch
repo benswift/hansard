@@ -10,19 +10,18 @@ import data/uuid as uuid
 import effect/file as file
 import effect/fs as fs
 
+import agent (Agent, Claude, Codex, Zed)
 import logs/folder as folder
-import logs/session (Shape, Claude, Codex)
 import problem (Problem, Unreadable)
 
 export Tree (..), Source (..), growing, archived, are-there, sources, hosts
 
 data Tree =
-  { agent: String
+  { agent: Agent
   , folder: String
   -- ^ below the home folder
   , depth: Nat
   -- ^ how many folders lead to a file, with the host's
-  , shape: Shape
   }
 
 -- | A session's file.
@@ -43,12 +42,12 @@ data Source =
 -- has the logs of subagents further down. They aren't sessions, so nothing looks there.
 growing: List Tree
 growing =
-  [ Tree { agent = "claude", folder = "claude-logs", depth = 2, shape = Claude }
-  , Tree { agent = "codex", folder = "codex-logs", depth = 4, shape = Codex } ]
+  [ Tree { agent = Claude, folder = "claude-logs", depth = 2 }
+  , Tree { agent = Codex, folder = "codex-logs", depth = 4 } ]
 
 -- | Trees that nothing is added to any more.
 archived: List Tree
-archived = [Tree { agent = "zed", folder = "zed-logs", depth = 2, shape = Claude }]
+archived = [Tree { agent = Zed, folder = "zed-logs", depth = 2 }]
 
 -- | Whether any of the trees is there.
 are-there: (home: String) -> List Tree -> [IO] Bool

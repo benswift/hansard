@@ -1,5 +1,10 @@
 -- The statements of the index. The compiler makes a typed value of each: see sql.cinch.
 
+-- type: session.agent Agent
+-- type: session.id SessionId
+-- type: session.started Time
+-- type: session.ended Time
+
 -- name: identity
 -- gives: application INTEGER, version INTEGER
 SELECT application_id AS application, user_version AS version, (SELECT count(*) FROM sqlite_master) AS tables
