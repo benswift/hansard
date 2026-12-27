@@ -133,7 +133,7 @@ told row = Told
   , branch = row.branch
   , repository = row.repository
   , version = row.version
-  , interactive = map (\code -> code == 1) row.interactive
+  , interactive = row.interactive
   , name = row.name
   , title = row.title
   , started = row.started
@@ -157,7 +157,7 @@ keep index source before start raw (now, end) = do
     , branch = now.branch
     , repository = now.repository
     , version = now.version
-    , interactive = map (\person -> if person then 1 else 0) now.interactive
+    , interactive = now.interactive
     , name = now.name
     , title = now.title
     , started = now.started
