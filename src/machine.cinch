@@ -25,6 +25,7 @@ list-head names = case names of
   [] -> None
 
 -- | Keep a buffer alive until a foreign call that was given its address returns.
+-- workaround: buffer-freed-before-c
 #[inline(never)]
 hold: forall a. Bytes -> a -> a
 hold buffer result = let _ = bytes/len buffer in result
