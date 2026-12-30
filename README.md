@@ -1,8 +1,8 @@
 # hansard
 
-A record of what you typed to Claude Code and Codex on all of your machines, and
-a search that finds the session again. It's written in
-[Cinch](https://cinch.systems/).
+`hansard` is a [Cinch](https://cinch.systems/) tool that indexes what you typed
+to Claude Code and Codex across all your machines so you can search for past
+sessions.
 
 ```console
 $ hansard find kettle bigger
@@ -12,39 +12,38 @@ $ hansard find kettle bigger
   cd /home/alex/projects/tea && claude --resume 0b9f6c1e-5a0e-4c8e-9d53-6f1f3a1f7a52
 ```
 
-The last line is the command that goes on with the session. If the session was
-on another machine, the command goes there with `ssh`.
+The last line is the command to resume the session, over `ssh` if it ran on
+another machine.
 
-## The logs
+## Logs
 
-`hansard` only reads logs. Something else, such as `rsync` on a timer, has to
-copy them to one machine, where each host has a folder:
+`hansard` only reads logs. Use something like `rsync` on a timer to copy them
+onto one machine, with one directory per host:
 
-- `~/claude-logs/HOST` for the files of `~/.claude/projects`
-- `~/codex-logs/HOST` for the files of `~/.codex/sessions`
+- `~/claude-logs/HOST` for `~/.claude/projects`
+- `~/codex-logs/HOST` for `~/.codex/sessions`
 
-`hansard update` reads what's new into an index, which is
-`~/.cache/hansard/index.db`, or the file that `HANSARD_INDEX` names. My machine
-has 22,000 sessions in 36 GB of logs. The first update takes 37 seconds for
-them. Later ones only read what was added to each file, and take 0.2 seconds if
-there's nothing new.
+`hansard update` indexes new log entries into `~/.cache/hansard/index.db` (or
+the path in `HANSARD_INDEX`). On my machine, indexing 22,000 sessions in 36 GB
+of logs takes 37 seconds the first time. Incremental updates read only what was
+appended to each file, and take 0.2 seconds when nothing has changed.
 
-The index has everything that you typed, so only you can read the file. You can
-delete it, and the next update makes it again.
+The index stores everything you typed, so only you can read the file. You can
+delete it at any time, and the next `hansard update` rebuilds it.
 
-`hansard update --archive` also reads `~/zed-logs/HOST`, for old sessions of Zed
-that have been turned into the format of Claude Code.
+`hansard update --archive` also indexes `~/zed-logs/HOST` for archived Zed
+sessions converted to Claude Code's log format.
 
-## When a host stops sending its logs
+## Stale hosts
 
-An update ends with status 1 and names the host if one has sent nothing for 7
-days, or for as many as `--stale-days` says. For that, each host should write
-the time to `~/claude-logs/HOST/.last-ship` after it has copied its logs, as
-`date +%s` prints it. If a host doesn't, the end of its latest session counts
-instead, and a week without a session looks the same as a copy that fails.
+`hansard update` exits with status 1 and names any host that hasn't sent logs
+for 7 days (configurable with `--stale-days`). After copying its logs, each host
+should write a Unix timestamp (`date +%s`) to `~/claude-logs/HOST/.last-ship`.
+Without `.last-ship`, `hansard` falls back to the end of that host's latest
+session, so a week without a session looks the same as a failed copy.
 
-For a host that will be off for longer, write the date when it's back to a file
-with its name:
+If a host will be offline longer, write its return date to
+`~/.local/state/host-away/HOST`:
 
 ```sh
 mkdir -p ~/.local/state/host-away
@@ -53,37 +52,38 @@ echo 2027-01-31 >~/.local/state/host-away/lap
 
 ## Searching
 
-`hansard find TERM...` reads what's new, then shows the latest ten sessions in
-which a person typed every term. The terms can be in different prompts, and in
-small letters or capitals. With the logs above, that takes about 0.2 seconds.
+`hansard find TERM...` indexes any new logs first, then lists the ten most
+recent sessions in which you typed every term. Matching is case-insensitive, and
+terms can appear in different prompts. On the 36 GB of logs above, a search
+takes about 0.2 seconds.
 
-It searches
+`hansard find` searches:
 
-- prompts, including those that you typed while the agent was working
-- slash commands with their arguments, and shell commands that you ran with `!`
-- the answers that you wrote to an agent's questions, and what you said when you
-  turned down something that it wanted to do
-- the names that you gave to sessions
+- prompts, including messages queued while the agent was running
+- slash commands with their arguments, and `!` shell commands
+- free-text answers to agent questions, and messages written when you reject a
+  tool call
+- custom session names
 
-It leaves out what programs wrote: the output of tools, reminders, instruction
-files, the prompts of subagents, and all of the sessions that a program started,
-as with `claude -p` or `codex exec`. A few prompts from programs are still in
-there, because Claude Code doesn't record who wrote what was waiting while the
-agent worked. If Claude Code runs the search, its own session is left out too.
-Anywhere else, `--skip` takes the ID of a session to leave out.
+The index excludes automated text: tool output, system reminders, instruction
+files, subagent prompts, and non-interactive sessions such as `claude -p` or
+`codex exec`. A few programmatic prompts still appear, because Claude Code
+doesn't record the author of every queued message. When Claude Code runs
+`hansard find`, its own session is excluded by default; `--skip` takes a session
+ID to exclude instead.
 
-A session can run over several days. Its heading then has the end as well as the
-start, and `--since`, `--until` and `--days` find it by each of its days.
+Sessions that span multiple days show both start and end timestamps in their
+heading, and `--since`, `--until` and `--days` match them on each of those days.
 
-`hansard help` lists the options for a project, a host or some days. The status
-is 0 if there's a session, 1 if there's none, and 2 for an option that it
-doesn't know.
+`hansard help` lists the options for filtering by project, host or date range.
+`hansard find` exits with status 0 when it finds a match, 1 when none match or
+something fails, and 2 for a mistake in the command.
 
 ## Installing
 
-The [releases](https://github.com/benswift/hansard/releases) have the program
-for Linux on x86-64 and for macOS on Apple silicon.
-[mise](https://mise.jdx.dev/) can install it:
+[Prebuilt binaries](https://github.com/benswift/hansard/releases) are available
+for Linux (x86-64) and macOS (Apple silicon), or you can install `hansard` with
+[mise](https://mise.jdx.dev/):
 
 ```sh
 mise use -g github:benswift/hansard
@@ -98,10 +98,10 @@ mise run setup
 mise run install
 ```
 
-That puts `hansard` in `~/.local/bin`. It needs no other files. `mise run setup`
-fetches and builds the Cinch compiler, SQLite and
-[cinch-sqlite](https://github.com/benswift/cinch-sqlite) under `.work`, which
-takes about 1.5 GB. It doesn't need root. It's tested on Linux and on macOS.
+`mise run install` installs `hansard` as a standalone binary in `~/.local/bin`.
+`mise run setup` fetches and builds the Cinch compiler, SQLite and
+[cinch-sqlite](https://github.com/benswift/cinch-sqlite) under `.work` (about
+1.5 GB) without root. The build is tested on Linux and macOS.
 
 ## Licence
 
