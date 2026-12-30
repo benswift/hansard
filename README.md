@@ -24,9 +24,9 @@ onto one machine, with one directory per host:
 - `~/codex-logs/HOST` for `~/.codex/sessions`
 
 `hansard update` indexes new log entries into `~/.cache/hansard/index.db` (or
-the path in `HANSARD_INDEX`). On my machine, indexing 22,000 sessions in 36 GB
-of logs takes 37 seconds the first time. Incremental updates read only what was
-appended to each file, and take 0.2 seconds when nothing has changed.
+the path in `HANSARD_INDEX`). The first update reads all of the logs, which
+takes under a minute for tens of gigabytes. Later ones read only what was
+appended to each file.
 
 The index stores everything you typed, so only you can read the file. You can
 delete it at any time, and the next `hansard update` rebuilds it.
@@ -52,10 +52,9 @@ echo 2027-01-31 >~/.local/state/host-away/lap
 
 ## Searching
 
-`hansard find TERM...` indexes any new logs first, then lists the ten most
-recent sessions in which you typed every term. Matching is case-insensitive, and
-terms can appear in different prompts. On the 36 GB of logs above, a search
-takes about 0.2 seconds.
+`hansard find TERM...` indexes any new logs first, then lists the most recent
+sessions in which you typed every term. Matching is case-insensitive, and terms
+can appear in different prompts.
 
 `hansard find` searches:
 
@@ -76,8 +75,7 @@ Sessions that span multiple days show both start and end timestamps in their
 heading, and `--since`, `--until` and `--days` match them on each of those days.
 
 `hansard help` lists the options for filtering by project, host or date range.
-`hansard find` exits with status 0 when it finds a match, 1 when none match or
-something fails, and 2 for a mistake in the command.
+As with `grep`, the exit status of `hansard find` is 1 if nothing matches.
 
 ## Installing
 
@@ -100,8 +98,8 @@ mise run install
 
 `mise run install` installs `hansard` as a standalone binary in `~/.local/bin`.
 `mise run setup` fetches and builds the Cinch compiler, SQLite and
-[cinch-sqlite](https://github.com/benswift/cinch-sqlite) under `.work` (about
-1.5 GB) without root. The build is tested on Linux and macOS.
+[cinch-sqlite](https://github.com/benswift/cinch-sqlite) under `.work`, without
+root. That takes over 1 GB. The build is tested on Linux and macOS.
 
 ## Licence
 
