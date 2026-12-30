@@ -136,7 +136,7 @@ find-options =
   , OptSpec None "days" ConvInt "only the last so many days"
   , OptSpec (Some "n") "limit" ConvInt "how many to show, 10 if you don't say"
   , OptSpec None "from" ConvString "the machine that you want to go on from, if it isn't this one"
-  , OptSpec None "skip" ConvString "a session to leave out, by default the one that this runs in" ]
+  , OptSpec None "skip" ConvString "a session to leave out, by default the Claude Code session that this runs in" ]
 
 find-sessions: (home: String) -> ParsedOptions -> [IO] Int
 find-sessions home given = do
