@@ -23,7 +23,7 @@ data Tree =
   , folder: String
   -- ^ below the home folder
   , depth: Nat
-  -- ^ how many folders lead to a file, with the host's
+  -- ^ how many folders lead to a file from the host's
   }
 
 -- | A session's file.
@@ -44,12 +44,12 @@ data Source =
 -- has the logs of subagents further down. They aren't sessions, so nothing looks there.
 growing: List Tree
 growing =
-  [ Tree { agent = Claude, folder = "claude-logs", depth = 2 }
-  , Tree { agent = Codex, folder = "codex-logs", depth = 4 } ]
+  [ Tree { agent = Claude, folder = "claude-logs", depth = 1 }
+  , Tree { agent = Codex, folder = "codex-logs", depth = 3 } ]
 
 -- | Trees that nothing is added to any more.
 archived: List Tree
-archived = [Tree { agent = Zed, folder = "zed-logs", depth = 2 }]
+archived = [Tree { agent = Zed, folder = "zed-logs", depth = 1 }]
 
 -- | Whether any of the trees is there.
 are-there: (home: Path) -> List Tree -> [IO] Bool
@@ -59,26 +59,30 @@ are-there home trees = do
 
 -- | The files of a tree. There are none if the tree isn't there.
 sources: (home: Path) -> Tree -> [IO] Result Problem (List Source)
-sources home tree = below home tree tree.depth []
+sources home tree = do
+  let top = path/join home (Path tree.folder)
+  names <-? entries top
+  found <-? each-ok (\host -> do
+    files <-? below (path/join top (Path host)) tree.depth
+    each-ok (source home tree host) files) names
+  Ok (option/cat-options (list/concat found))
 
--- | The files that are so many folders down from one. `names` has the folders on the way
--- there.
-below: (home: Path) -> Tree -> (depth: Nat) -> (names: List String) -> [IO] Result Problem (List Source)
-below home tree depth names = do
-  listed <-? entries (path/join home (Path (string/join (tree.folder : names) "/")))
-  if depth == 0 then do
-      found <-? each-ok (source home tree names) listed
-      Ok (option/cat-options found)
-    else do
-      found <-? each-ok (\one -> below home tree (depth - 1) (list/append names [one])) listed
-      Ok (list/concat found)
+-- | What's so many folders further down than one, each as its path from there.
+below: Path -> (depth: Nat) -> [IO] Result Problem (List String)
+below place depth = do
+  names <-? entries place
+  if depth == 0 then Ok names else do
+    found <-? each-ok (\name -> do
+      further <-? below (path/join place (Path name)) (depth - 1)
+      Ok (map (\one -> string/join [name, one] "/") further)) names
+    Ok (list/concat found)
 
 -- | The session in a file, unless it's a file of another kind.
-source: (home: Path) -> Tree -> (names: List String) -> (file: String) -> [IO] Result Problem (Option Source)
-source home tree names file =
+source: (home: Path) -> Tree -> (host: String) -> (file: String) -> [IO] Result Problem (Option Source)
+source home tree host file =
   if not (string/has-suffix ".jsonl" file) then Ok None else do
     let
-      path = string/join (tree.folder : list/append names [file]) "/"
+      path = string/join [tree.folder, host, file] "/"
       place = path/join home (Path path)
     state <- file/fs-stat place
     case state of
@@ -87,8 +91,8 @@ source home tree names file =
       Ok known -> Ok (Some (Source
         { tree
         , path
-        , host = option/from "" (list/head names)
-        , folder = string/join (list/drop 1 names) "/"
+        , host
+        , folder = path/dirname (Path file)
         , uuid = uuid-of (path/stem (Path file))
         , size = wrapping-u64-to-i64 (file/stat-size known)
         , written = file/stat-mtime-ns known
