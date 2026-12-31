@@ -60,27 +60,20 @@ get-ready database place = do
   sqlite/busy-timeout database 10000
   -- Before anything else, because it fails for another program's database
   current <-? is-current database place
-  shared <- side-by-side database
-  _ <-? map-err Database shared
+  _ <-? map-err Database (side-by-side database)
   _ <-? quicker database
   if current then Ok () else do
     -- Tables that refer to each other can only be dropped in any order without foreign keys
-    off <- sqlite/pragma database "foreign_keys = OFF"
-    _ <-? map-err Database off
+    _ <-? map-err Database (sqlite/pragma database "foreign_keys = OFF")
     _ <-? sqlite/transaction database (\_ -> do
       -- Another update may have been first
       done <-? is-current database place
-      if done then Ok () else do
-        made <- lay-out database
-        map-err Database made)
-    on <- sqlite/pragma database "foreign_keys = ON"
-    map-err Database on
+      if done then Ok () else map-err Database (lay-out database))
+    map-err Database (sqlite/pragma database "foreign_keys = ON")
 
 -- | An index can be made again, so a commit doesn't have to wait for the disk.
 quicker: Ref (Conn ReadWrite) -> [IO] Result Problem Unit
-quicker database = do
-  set <- sqlite/pragma database "synchronous = NORMAL"
-  map-err Database set
+quicker database = map-err Database (sqlite/pragma database "synchronous = NORMAL")
 
 lay-out: Ref (Conn ReadWrite) -> [IO] Result Error Unit
 lay-out database = do
@@ -125,7 +118,6 @@ to-search place = do
 -- | Whether a database has the tables of this version. A new file has none.
 is-current: forall access. Ref (Conn access) -> (place: String) -> [IO] Result Problem Bool
 is-current database place = do
-  asked <- sqlite/query-unique database sql/identity ()
-  known <-? map-err Database asked
+  known <-? map-err Database (sqlite/query-unique database sql/identity ())
   if known.tables > 0 && known.application /= sql/application then Err (Foreign place)
     else Ok (known.tables > 0 && known.version == sql/version)

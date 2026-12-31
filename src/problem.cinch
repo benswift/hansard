@@ -4,7 +4,7 @@ import effect/fs as fs
 import sqlite as sqlite
 import sqlite (Error, FromError, from-error)
 
-export Problem (..), explain, because
+export Problem (..), explain
 
 data Problem
   | NoIndex

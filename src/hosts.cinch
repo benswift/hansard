@@ -35,8 +35,7 @@ export silent
 -- | The hosts that have sent nothing for so many days, each with what shows it.
 silent: forall access. Ref (Conn access) -> (home: String) -> List Tree -> (days: I64) -> [IO] Result Problem (List String)
 silent index home trees days = do
-  asked <- sqlite/query index sql/latest ()
-  latest <-? map-err Database asked
+  latest <-? map-err Database (sqlite/query index sql/latest ())
   listed <-? each-ok (tree/hosts home) trees
   zone <- clock/here
   now <- clock/now

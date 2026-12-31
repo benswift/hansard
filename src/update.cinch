@@ -24,7 +24,7 @@ import logs/session (Told)
 import logs/tree as tree
 import logs/tree (Source, Tree)
 import problem as problem
-import problem (Problem, Database, Unreadable, Wrong)
+import problem (Problem, Database, Unreadable)
 
 export Changes (..), update
 
@@ -36,8 +36,7 @@ data Changes = { read: Nat, dropped: Nat, unread: Nat, total: I64 }
 update: Ref (Conn ReadWrite) -> (home: String) -> List Tree -> [IO] Result Problem Changes
 update index home trees = do
   -- In this order, a session that another update has just stored can't look as if it's gone
-  asked <- sqlite/query index sql/known ()
-  known <-? map-err Database asked
+  known <-? map-err Database (sqlite/query index sql/known ())
   listed <-? each-ok (tree/sources home) trees
   let
     found = list/concat listed
@@ -47,10 +46,8 @@ update index home trees = do
     agents = map (\one -> one.agent) trees
     gone = list/filter (\row -> list/elem row.agent agents && option/is-none (hash-map/lookup row.path there)) known
   read <-? each-ok (attempt index home) fresh
-  forgotten <- sqlite/transaction index (\_ -> sqlite/exec-each index sql/drop-session (map (\row -> row.id) gone))
-  _ <-? map-err Database forgotten
-  counted <- sqlite/query-one index sql/count-sessions ()
-  total <-? map-err Database counted
+  _ <-? map-err Database (sqlite/transaction index (\_ -> sqlite/exec-each index sql/drop-session (map (\row -> row.id) gone)))
+  total <-? map-err Database (sqlite/query-one index sql/count-sessions ())
   Ok (Changes { read = list/count identity read, dropped = list/length-nat gone, unread = list/count not read, total })
 
 is-new: Source -> Option KnownRow -> Bool
@@ -73,8 +70,7 @@ attempt index home source = do
 -- that aren't the same any more.
 take-in: Ref (Conn ReadWrite) -> (home: String) -> Source -> [IO] Result Problem Unit
 take-in index home source = do
-  asked <- sqlite/query-opt index sql/session-at source.path
-  before <-? map-err Database asked
+  before <-? map-err Database (sqlite/query-opt index sql/session-at source.path)
   let place = concat-all [home, "/", source.path]
   case before of
     Some row | row.read > 0 && row.read <= source.size -> do
@@ -111,14 +107,11 @@ slice raw from to =
 -- | The bytes of a file between two offsets.
 contents: (place: String) -> (from: I64) -> (to: I64) -> [IO] Result Problem Bytes
 contents place from to = do
-  opened <- file/open (path/from-string place)
-  case opened of
-    Err why -> Err (Unreadable place why)
-    Ok log -> do
-      raw <- file/read-at log (wrapping-i64-to-u64 from) (wrapping-i64-to-u64 (wrapping-sub-i64 to from))
-      closed <- file/close log
-      ignore closed
-      map-err (Unreadable place) raw
+  log <-? map-err (Unreadable place) (file/open (path/from-string place))
+  raw <- file/read-at log (wrapping-i64-to-u64 from) (wrapping-i64-to-u64 (wrapping-sub-i64 to from))
+  closed <- file/close log
+  ignore closed
+  map-err (Unreadable place) raw
 
 told: SessionAtRow -> Told
 told row = Told
@@ -139,7 +132,7 @@ told row = Told
 -- the next line will start in `raw`.
 keep: Ref (Conn ReadWrite) -> Source -> (before: Option SessionId) -> (start: I64) -> (raw: Bytes) -> (Told, Nat) -> [IO] Result Problem Unit
 keep index source before start raw (now, end) = do
-  put <- sqlite/query-one index sql/put-session (PutSessionParams
+  id <-? map-err Database (sqlite/query-one index sql/put-session (PutSessionParams
     { path = source.path
     , agent = source.tree.agent
     , host = source.host
@@ -160,16 +153,12 @@ keep index source before start raw (now, end) = do
     , written = source.written
     , read = wrapping-add-i64 start (option/from 0 (nat/checked-to-i64 end))
     , mark = mark raw end
-    })
-  id <-? map-err Database put
+    }))
   let is-program = now.interactive == Some False
-  cleared <- if option/is-none before || is-program then sqlite/exec index sql/forget-prompts id else Ok ()
-  _ <-? map-err Database cleared
-  asked <- sqlite/query-one index sql/last-prompt id
-  last <-? map-err Database asked
+  _ <-? if option/is-none before || is-program then map-err Database (sqlite/exec index sql/forget-prompts id) else Ok ()
+  last <-? map-err Database (sqlite/query-one index sql/last-prompt id)
   let prompts = if is-program then [] else list/reverse now.prompts
-  added <- sqlite/exec-each index sql/add-prompt (numbered id last prompts)
-  map-err Database added
+  map-err Database (sqlite/exec-each index sql/add-prompt (numbered id last prompts))
 
 numbered: (session: SessionId) -> (last: I64) -> List String -> List AddPromptParams
 numbered session last prompts = case prompts of

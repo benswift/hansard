@@ -43,7 +43,7 @@ data Asked =
 find: forall access. Ref (Conn access) -> Zone -> Asked -> [IO] Result Problem (List String)
 find index zone asked = do
   let terms = map folded asked.terms
-  found <- sqlite/query index sql/matching (MatchingParams
+  rows <-? map-err Database (sqlite/query index sql/matching (MatchingParams
     { terms = json/print (list/foldr (\term rest -> JArr (JStr term) rest) JArrEnd terms)
     , skip = asked.skip
     , host = asked.host
@@ -51,8 +51,7 @@ find index zone asked = do
     , since = asked.since
     , until = asked.until
     , most = asked.most
-    })
-  rows <-? map-err Database found
+    }))
   each-ok (entry index zone asked.from terms) rows
 
 -- | The lines about one session.
@@ -79,8 +78,7 @@ span zone started ended =
 -- several is only shown once.
 quotes: forall access. Ref (Conn access) -> (session: SessionId) -> (terms: List String) -> [IO] Result Problem (List String)
 quotes index session terms = do
-  asked <- sqlite/query-each index sql/first-with (map (\term -> FirstWithParams { session, term }) terms)
-  prompts <-? map-err Database asked
+  prompts <-? map-err Database (sqlite/query-each index sql/first-with (map (\term -> FirstWithParams { session, term }) terms))
   let found = list/foldl once [] (list/zip prompts terms)
   Ok (map (\(text, term) -> around text term) (list/reverse found))
 
