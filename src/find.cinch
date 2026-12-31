@@ -67,10 +67,8 @@ entry index zone from terms row = do
 -- day.
 span: Zone -> (started: Time) -> (ended: Time) -> String
 span zone started ended =
-  let
-    first = clock/shown zone started
-    last = clock/shown zone ended
-  in if string/slice first 0 10 == string/slice last 0 10 then first else concat-all [first, " to ", last]
+  let first = clock/shown zone started
+  in if clock/day-of zone started == clock/day-of zone ended then first else concat-all [first, " to ", clock/shown zone ended]
 
 -- | For each term, the part around it in the first prompt that has it. A prompt that has
 -- several is only shown once.

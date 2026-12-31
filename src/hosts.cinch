@@ -9,11 +9,11 @@ import data/list as list
 import data/option as option
 import data/path (Path)
 import data/path as path
-import data/result (map-err)
+import data/result (map-err, to-option)
 import data/string (concat-all)
 import data/string as string
 import data/time/date (Date)
-import data/time/date as date
+import data/time/timestamp as timestamp
 import data/time/zone (Zone)
 import effect/fs as fs
 import sqlite as sqlite
@@ -43,7 +43,7 @@ silent index home trees days = do
   let
     hosts = list/nub (list/sort (list/concat listed))
     limit = clock/days-since days now
-  complaints <-? each-ok (complaint home zone (clock/today zone now) limit latest) hosts
+  complaints <-? each-ok (complaint home zone (clock/day-of zone now) limit latest) hosts
   Ok (option/cat-options complaints)
 
 -- | What shows that a host has sent nothing since a time, unless it's expected to be off.
@@ -63,12 +63,11 @@ complaint home zone today limit latest host = do
 -- | When a host last copied its logs, if it says so.
 last-ship: (home: Path) -> (host: String) -> [IO] Option Time
 last-ship home host = do
-  raw <- fs/read (path/join home (Path (concat-all ["claude-logs/", host, "/.last-ship"])))
-  case raw of
-    Ok written -> case strconv/parse-int (scan/string-strip (option/from "" (string/from-bytes written))) 10 64 of
-      Ok seconds -> Some (Time (wrapping-mul-i64 seconds 1000))
-      Err _ -> None
-    Err _ -> None
+  found <- fs/read (path/join home (Path (concat-all ["claude-logs/", host, "/.last-ship"])))
+  raw <-? to-option found
+  written <-? string/from-bytes raw
+  seconds <-? to-option (strconv/parse-int (scan/string-strip written) 10 64)
+  map Time (timestamp/from-unix-seconds seconds)
 
 -- | Whether a host is expected to be off until a later day. `~/.local/state/host-away` has a
 -- file for such a host, with the date. Anything else in it is an error, so that a slip
@@ -81,5 +80,5 @@ is-away home today host = do
     Err fs/NotFound -> Ok False
     Err why -> Err (Unreadable place why)
     Ok written -> case iso/date-from-string (scan/string-strip (option/from "" (string/from-bytes written))) of
-      Ok until -> Ok (date/to-epoch-days today < date/to-epoch-days until)
+      Ok until -> Ok (today < until)
       Err _ -> Err (NotADate place)

@@ -5,7 +5,6 @@ import data/bytes as bytes
 import data/list as list
 import data/option as option
 import data/string as string
-import data/time/timestamp as timestamp
 import text/json as json
 import text/time/iso as iso
 
@@ -76,7 +75,7 @@ moment all time = do
   place <-? time
   written <-? fields/text all place
   case iso/timestamp-from-string-lenient written of
-    Ok found -> Some (Time (timestamp/to-unix-millis found))
+    Ok found -> Some (Time found)
     Err _ -> None
 
 -- Claude Code

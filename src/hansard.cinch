@@ -145,7 +145,7 @@ find-sessions home given = do
   now <- clock/now
   here <- machine/host
   running <- env/lookup "CLAUDE_CODE_SESSION_ID"
-  case asked zone (clock/today zone now) (option/from None (to-option running)) given of
+  case asked zone (clock/day-of zone now) (option/from None (to-option running)) given of
     Err what -> mistaken what
     Ok wanted -> do
       place <- store/location home
