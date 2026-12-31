@@ -39,6 +39,7 @@ def test_output_that_cannot_be_written_is_an_error(home: Home) -> None:
         (["find"], "find needs a word to look for"),
         (["find", "tea", "--colour"], "there's no option --colour"),
         (["find", "tea", "-n", "few"], "--limit needs a number, not few"),
+        (["find", "tea", "-n", "9" * 20], f"--limit can't be {'9' * 20}"),
         (["find", "tea", "--since"], "--since needs a value"),
         (["find", "tea", "--since", "today"], "--since needs a date such as 2026-12-01, not today"),
         (["find", "tea", "--s", "x"], "--s could be --since or --skip"),

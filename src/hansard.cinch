@@ -1,9 +1,11 @@
 -- hansard: a record of what was typed to coding agents, and a search for it.
+import category/monad ((>>=))
 import data/int as int
 import data/list as list
 import data/option as option
 import data/path (Path)
 import data/path as path
+import data/result (to-option)
 import data/string (concat-all)
 import data/string as string
 import data/time/date (Date)
@@ -24,6 +26,7 @@ import find (Asked)
 import hosts as hosts
 import index/store as store
 import logs/tree as tree
+import logs/tree (Tree)
 import machine as machine
 import problem as problem
 import problem (Problem, NoLogs)
@@ -43,7 +46,7 @@ run home given = case given of
   [] -> do
     complain help
     2
-  _ | any (\word -> list/elem word ["help", "--help", "-h"]) (list/take 1 given) || any (\word -> word == "--help" || word == "-h") given -> do
+  first : _ | first == "help" || list/elem "--help" given || list/elem "-h" given -> do
     print help
     0
   "update" : words -> with-options update-options words (update-index home)
@@ -92,17 +95,17 @@ update-options =
   , OptSpec None "stale-days" ConvInt "7 if you don't say" ]
 
 update-index: (home: Path) -> ParsedOptions -> [IO] Int
-update-index home given = do
-  -- Without this, a disk that isn't there would empty the index
-  there <- tree/are-there home tree/growing
-  if not there then failed NoLogs else update-in home given
+update-index home given = case number "stale-days" given of
+  Err what -> mistaken what
+  Ok days -> do
+    let trees = if options/flag-present given "archive" then list/append tree/growing tree/archived else tree/growing
+    -- Without this, a disk that isn't there would empty the index
+    there <- tree/are-there home tree/growing
+    if not there then failed NoLogs else update-in home trees (option/from 7 days)
 
-update-in: (home: Path) -> ParsedOptions -> [IO] Int
-update-in home given = do
+update-in: (home: Path) -> List Tree -> (days: I64) -> [IO] Int
+update-in home trees days = do
   place <- store/location home
-  let
-    trees = if options/flag-present given "archive" then list/append tree/growing tree/archived else tree/growing
-    days = option/from 7 (number "stale-days" given)
   done <- store/changing place (\index -> do
     changes <-? update/update index home trees
     quiet <- hosts/silent index home tree/growing days
@@ -142,36 +145,41 @@ find-sessions home given = do
   now <- clock/now
   here <- machine/host
   running <- env/lookup "CLAUDE_CODE_SESSION_ID"
+  case asked zone (clock/today zone now) (option/from None (to-option running)) given of
+    Err what -> mistaken what
+    Ok wanted -> do
+      place <- store/location home
+      found <- store/searching place (\index -> do
+        read-news index home
+        find/find index zone (option/or-else (text "from" given) here) wanted)
+      case found of
+        Err what -> failed what
+        Ok [] -> do
+          complain "hansard: there's no such session"
+          1
+        Ok entries -> do
+          print (string/join entries "\n\n")
+          0
+
+-- | What the options ask for. `running` is the session that this runs in.
+asked: Zone -> (today: Date) -> (running: Option String) -> ParsedOptions -> Result String Asked
+asked zone today running given = do
+  first <-? day "since" given
+  until <-? day "until" given
+  days <-? number "days" given
+  most <-? number "limit" given
   let
-    today = clock/today zone now
-    asked = Asked
-      { terms = options/positionals given
-      , project = text "project" given
-      , host = text "host" given
-      , since = None
-      , until = None
-      , most = option/from 10 (number "limit" given)
-      , skip = option/or-else (text "skip" given) (case running of
-          Ok known -> known
-          Err _ -> None)
-      , from = option/or-else (text "from" given) here
-      }
-  if list/is-empty asked.terms then mistaken "find needs a word to look for"
-    else case period zone today given of
-      Err what -> mistaken what
-      Ok (since, until) -> do
-        place <- store/location home
-        found <- store/searching place (\index -> do
-          read-news index home
-          find/find index zone (Asked { ..asked, since, until }))
-        case found of
-          Err what -> failed what
-          Ok [] -> do
-            complain "hansard: there's no such session"
-            1
-          Ok entries -> do
-            print (string/join entries "\n\n")
-            0
+    terms = options/positionals given
+    recent = map (\count -> clock/midnight zone (clock/days-before count today)) days
+  if list/is-empty terms then Err "find needs a word to look for" else Ok (Asked
+    { terms
+    , project = text "project" given
+    , host = text "host" given
+    , since = latest (map (clock/midnight zone) first) recent
+    , until = map (clock/midnight zone) until
+    , most = option/from 10 most
+    , skip = option/or-else (text "skip" given) running
+    })
 
 -- | Read what's new in the logs, if they are here. If that fails, a search can still go on
 -- with what's in the index.
@@ -183,16 +191,6 @@ read-news index home = do
     case done of
       Err what -> complain (concat-all ["hansard: ", problem/explain what])
       Ok _ -> ()
-
--- | When the days that were asked for start and end.
-period: Zone -> (today: Date) -> ParsedOptions -> Result String (Option Time, Option Time)
-period zone today given = do
-  since <-? day "since" given
-  until <-? day "until" given
-  let
-    recent = map (\days -> clock/midnight zone (clock/days-before days today)) (number "days" given)
-    first = map (clock/midnight zone) since
-  Ok (latest first recent, map (clock/midnight zone) until)
 
 latest: Option Time -> Option Time -> Option Time
 latest one two = case (one, two) of
@@ -207,12 +205,11 @@ day name given = case text name given of
     Err _ -> Err (concat-all ["--", name, " needs a date such as 2026-12-01, not ", written])
 
 text: String -> ParsedOptions -> Option String
-text name given = do
-  value <-? options/value given name
-  options/value-string value
+text name given = options/value given name >>= options/value-string
 
-number: String -> ParsedOptions -> Option I64
-number name given = do
-  value <-? options/value given name
-  written <-? options/value-int value
-  int/checked-to-i64 written
+number: String -> ParsedOptions -> Result String (Option I64)
+number name given = case options/value given name >>= options/value-int of
+  None -> Ok None
+  Some written -> case int/checked-to-i64 written of
+    Some count -> Ok (Some count)
+    None -> Err (concat-all ["--", name, " can't be ", string/from-int written])
