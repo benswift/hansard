@@ -52,7 +52,7 @@ run home given = case given of
   "update" : words -> with-options update-options words (update-index home)
   "find" : words -> with-options find-options words (find-sessions home)
   "--version" : _ -> do
-    print "hansard 0.1.0"
+    print "hansard 0.2.0"
     0
   other : _ -> mistaken (string/concat "there's no command " other)
 

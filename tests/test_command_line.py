@@ -68,4 +68,4 @@ def test_it_needs_a_home(home: Home) -> None:
 
 
 def test_the_version(home: Home) -> None:
-    assert home.run("--version").text == "hansard 0.1.0\n"
+    assert home.run("--version").text == "hansard 0.2.0\n"
