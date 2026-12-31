@@ -42,7 +42,13 @@ WORDS = st.one_of(
     ),
 )
 ANYTHING = st.recursive(
-    st.one_of(st.none(), st.booleans(), st.integers(), st.floats(allow_nan=False), WORDS),
+    st.one_of(
+        st.none(),
+        st.booleans(),
+        st.integers(),
+        st.floats(allow_nan=False, allow_infinity=False),
+        WORDS,
+    ),
     lambda inner: st.one_of(
         st.lists(inner, max_size=3), st.dictionaries(LETTERS, inner, max_size=3)
     ),

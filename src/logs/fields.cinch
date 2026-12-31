@@ -1,207 +1,52 @@
--- The fields of a JSON object, found where they stand in the bytes.
---
--- Most of a log is the output of programs, which nothing here needs. Finding where such a
--- value ends takes a fraction of the time that it takes to make a tree of it. The library's
--- `value-end` does that. It only counts brackets, so a line that isn't JSON can pass here if
--- it looks enough like it.
-import data/bytes as bytes
-import data/bytes-builder (BytesBuilder)
-import data/bytes-builder as builder
-import data/bytes/utf8 as utf8
-import data/char as char
-import data/list as list
-import data/nat as nat
+-- The fields of the JSON objects in a log.
+import category/monad ((>>=))
+import data/bytes/view (View, byte-view-snapshot, has-prefix)
 import data/option as option
 import data/string as string
-import text/json as json
+import text/json/value as json
+import text/json/value (Value, ObjectKind)
 
-export Place (..), Field (..), byte, find-byte, later
-export object, items, field, inside, text, says, begins, leads, is-true
+export object, field, text, says, is-true, items, values, leads, begins
 
--- | Where a value starts and ends.
-data Place = { from: Nat, to: Nat }
+-- | The object that a line is, if it's one.
+object: View -> Option Value
+object line = case map json/document-value (json/document (byte-view-snapshot line)) of
+  Ok found -> case json/value-kind found of
+    ObjectKind -> Some found
+    _ -> None
+  Err _ -> None
 
-data Field = { key: Place, value: Place }
+-- | The value of a field. If an object has several with one name, the last counts.
+field: String -> Value -> Option Value
+field name found = json/object-lookup found name
 
--- | The byte at an offset, or 0 past the end.
-#[inline]
-byte: Bytes -> Nat -> Nat
-byte all at = if at < bytes/len all then bytes/get all at else 0
+-- | The text in a field, unless that's empty. What isn't valid in it, such as half of a surrogate
+-- pair, becomes U+FFFD.
+text: String -> Value -> Option String
+text name found = case field name found >>= json/value-string of
+  Some "" -> None
+  other -> other
 
--- | Where the next byte with a value is, or `stop`.
-#[inline]
-find-byte: Bytes -> (at: Nat) -> (stop: Nat) -> U8 -> Nat
-find-byte all at stop wanted =
-  if at < stop && stop <= bytes/len all then
-      let found = bytes/find-byte-from all (nat/to-i64 at) (nat/to-i64 stop) wanted
-      in if found < 0 then stop else nat/from-i64 found
-    else stop
+-- | Whether a field holds just this text.
+says: String -> String -> Value -> Bool
+says name wanted found = text name found == Some wanted
 
--- | An offset, or a floor if that's later. With it a loop has certainly moved, whatever the
--- offset came from.
-#[inline]
-later: (floor: Nat) -> Nat -> { end: Nat | floor <= end }
-later floor at = if floor <= at then at else floor
+is-true: String -> Value -> Bool
+is-true name found = (field name found >>= json/bool) == Some True
 
--- | The fields of the object that starts at an offset, the last one first, and where the
--- object ends. There are none if it isn't whole.
-object: Bytes -> (at: Nat) -> (stop: Nat) -> Option (List Field, Nat)
-object all at stop =
-  if at >= stop || byte all at /= 123 then None else
-    let first = json/space-end all (at + 1)
-    in if byte all first == 125 && first < stop then Some ([], first + 1) else fields-from all first stop []
+-- | The values of the array in a field, or none if it holds something else.
+items: String -> Value -> List Value
+items name found = option/from [] (field name found >>= json/array-values)
 
-fields-from: Bytes -> (at: Nat) -> (stop: Nat) -> List Field -> Option (List Field, Nat)
-fields-from all at stop found =
-  if at < stop then
-      let
-        key-end = if byte all at == 34 then json/value-end all at else 0
-        colon = json/space-end all key-end
-        from = json/space-end all (colon + 1)
-        to = json/value-end all from
-        next = json/space-end all to
-        known = Field { key = Place { from = at, to = key-end }, value = Place { from, to } } : found
-        start = json/space-end all (next + 1)
-        after = later (at + 1) start
-      in if key-end == 0 || byte all colon /= 58 || to == 0 then None
-        else if byte all next == 44 then fields-from all after stop known
-        else if byte all next == 125 && next < stop then Some (known, next + 1)
-        else None
-    else None
+-- | The values of the fields of the object in a field, or none if it holds something else.
+values: String -> Value -> List Value
+values name found = map json/member-value (option/from [] (field name found >>= json/object-members))
 
--- | The values of an array, or none if this isn't one.
-items: Bytes -> Place -> List Place
-items all place =
-  if byte all place.from /= 91 then [] else
-    let first = json/space-end all (place.from + 1)
-    in if byte all first == 93 then [] else items-from all first place.to []
+-- | Whether a value is an object with this name for its first field.
+leads: String -> Value -> Bool
+leads name found = map (\(first, _) -> json/member-name first) (json/object-cursor found >>= json/next-member) == Some name
 
-items-from: Bytes -> (at: Nat) -> (stop: Nat) -> List Place -> List Place
-items-from all at stop found =
-  if at < stop then
-      let
-        to = json/value-end all at
-        next = json/space-end all to
-        known = Place { from = at, to } : found
-        start = json/space-end all (next + 1)
-        after = later (at + 1) start
-      in if to == 0 then list/reverse found
-        else if byte all next == 44 then items-from all after stop known
-        else list/reverse known
-    else list/reverse found
-
--- | Where the value of a field is. If an object has several with one name, the last counts.
-field: Bytes -> String -> List Field -> Option Place
-field all name found = case found of
-  [] -> None
-  one : rest -> if is-quoted all one.key name then Some one.value else field all name rest
-
--- | The fields of an object that's the value of a field, or none.
-inside: Bytes -> String -> List Field -> List Field
-inside all name found = case field all name found of
-  None -> []
-  Some place -> case object all place.from place.to of
-    Some (fields, _) -> fields
-    None -> []
-
--- | Whether a field holds just this text, which has nothing in it that JSON escapes.
-says: Bytes -> String -> String -> List Field -> Bool
-says all name wanted found = case field all name found of
-  Some place -> is-quoted all place wanted
-  None -> False
-
--- | Whether a value is a text that begins with this one, which has nothing in it that JSON
--- escapes.
-begins: Bytes -> Place -> String -> Bool
-begins all place wanted =
-  let
-    letters = string/to-bytes wanted
-    from = place.from + 1
-  in from + bytes/len letters < place.to && byte all place.from == 34 && from < bytes/len all
-    && bytes/match-range all (nat/to-i64 from) letters 0 (bytes/len-i64 letters)
-
-is-quoted: Bytes -> Place -> String -> Bool
-is-quoted all place wanted = place.to == place.from + 2 + string/byte-length wanted && begins all place wanted
-
--- | Whether a value is an object with this name for its first field. That's quick to see,
--- however long the object is.
-leads: Bytes -> Place -> String -> Bool
-leads all place name =
-  let from = json/space-end all (place.from + 1)
-  in byte all place.from == 123 && byte all from == 34 && is-quoted all (Place { from, to = json/value-end all from }) name
-
-is-true: Bytes -> String -> List Field -> Bool
-is-true all name found = case field all name found of
-  Some place -> place.to == place.from + 4 && byte all place.from == 116
-  None -> False
-
--- | The text that a value is, or nothing if it's something else. What isn't valid in it,
--- such as half of a surrogate pair, becomes U+FFFD.
-text: Bytes -> Place -> Option String
-text all place =
-  let
-    from = place.from + 1
-    to = place.to
-  in if byte all place.from == 34 && from + 1 <= to then
-      let
-        stop = to - 1
-        plain = find-byte all from stop 92 == stop
-      in case (if plain then string/from-bytes-range all from stop else None) of
-        Some found -> Some found
-        None -> Some (valid (builder/finish (unescaped all from stop (builder/new ()))))
-    else None
-
-valid: Bytes -> String
-valid raw = case string/from-bytes raw of
-  Some found -> found
-  None -> option/from "" (string/from-bytes (utf8/replace-invalid raw))
-
-unescaped: Bytes -> (at: Nat) -> (stop: Nat) -> BytesBuilder %1 -> BytesBuilder
-unescaped all at stop out =
-  if at < stop then
-      let
-        found = find-byte all at stop 92
-        slash = later at found
-      in if slash >= stop then push all at stop out else
-        let
-          (letter, end) = escaped all (slash + 1)
-          next = later (at + 1) end
-        in unescaped all next stop (builder/push-utf8-char (push all at slash out) letter)
-    else out
-
-push: Bytes -> Nat -> Nat -> BytesBuilder %1 -> BytesBuilder
-push all from to out =
-  if from < to && to <= bytes/len all then builder/push-bytes-slice out all (nat/to-i64 from) (nat/to-i64 (to - from)) else out
-
--- | What the letters after a backslash stand for, and where they end.
-escaped: Bytes -> Nat -> (Char, Nat)
-escaped all at =
-  let kind = byte all at
-  in case () of
-    _ | kind == 110 -> ('\n', at + 1)
-    _ | kind == 116 -> ('\t', at + 1)
-    _ | kind == 114 -> ('\r', at + 1)
-    _ | kind == 98 -> ('\u{8}', at + 1)
-    _ | kind == 102 -> ('\u{c}', at + 1)
-    _ | kind == 117 ->
-      let
-        first = hex all (at + 1) 4 0
-        second = if byte all (at + 5) == 92 && byte all (at + 6) == 117 then hex all (at + 7) 4 0 else 0
-      in if first >= 0xd800 && first < 0xdc00 && second >= 0xdc00 && second < 0xe000
-        then (scalar (0x10000 + (first - 0xd800) * 1024 + (second - 0xdc00)), at + 11)
-        else (scalar first, at + 5)
-    _ -> (scalar kind, at + 1)
-
-scalar: Nat -> Char
-scalar code = option/from '\u{fffd}' (char/from-code code)
-
-hex: Bytes -> Nat -> (left: Nat) -> Nat -> Nat
-hex all at left value =
-  if left == 0 then value else hex all (at + 1) (left - 1) (value * 16 + hex-digit (byte all at))
-
-hex-digit: Nat -> Nat
-hex-digit letter = case () of
-  _ | letter >= 48 && letter <= 57 -> letter - 48
-  _ | letter >= 97 && letter <= 102 -> letter - 87
-  _ | letter >= 65 && letter <= 70 -> letter - 55
-  _ -> 0
+-- | Whether a value is a text that begins with this one. It compares the JSON, which is quicker
+-- than decoding a long text, but doesn't find a letter that's written as an escape.
+begins: String -> Value -> Bool
+begins wanted found = has-prefix (json/source found) (string/to-bytes (string/concat "\"" wanted))

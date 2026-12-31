@@ -1,9 +1,9 @@
 -- `hansard update`: read what's new in the logs.
 import data/bytes as bytes
+import data/bytes/view as view
 import data/hash-map (HashMap)
 import data/hash-map as hash-map
 import data/list as list
-import data/nat as nat
 import data/option as option
 import data/path (Path)
 import data/path as path
@@ -77,7 +77,7 @@ take-in index home source = do
       let
         again = if row.read < 4096 then row.read else 4096
         start = wrapping-sub-i64 row.read again
-        seen = option/from 0 (nat/checked-from-i64 again)
+        seen = wrapping-i64-to-u64 again
       raw <-? contents place start source.size
       if mark raw seen == row.mark
         then keep index source (Some row.id) start raw (session/listen source.tree.agent raw seen (told row))
@@ -90,19 +90,10 @@ from-start index source place = do
   keep index source None 0 raw (session/listen source.tree.agent raw 0 session/nothing)
 
 -- | What stands for the last 4096 bytes before an offset.
-mark: Bytes -> (end: Nat) -> Bytes
+mark: Bytes -> (end: U64) -> Bytes
 mark raw end =
-  let stop = if end <= bytes/len raw then end else bytes/len raw
-  in bytes/sha256-bytes (slice raw (nat/saturating-sub stop 4096) stop)
-
-slice: Bytes -> Nat -> Nat -> Bytes
-slice raw from to =
-  if from <= to && to <= bytes/len raw then
-      let
-        out = bytes/new (to - from)
-        _ = bytes/copy-range out raw 0 from (to - from)
-      in out
-    else bytes/new 0
+  let before = view/take end (view/view raw)
+  in bytes/sha256-bytes (view/byte-view-snapshot (view/drop (saturating-sub-u64 (view/byte-length before) 4096) before))
 
 -- | The bytes of a file between two offsets.
 contents: (place: Path) -> (from: I64) -> (to: I64) -> [IO] Result Problem Bytes
@@ -130,7 +121,7 @@ told row = Told
 
 -- | Store what the lines said. `start` is where `raw` begins in the file, and `end` is where
 -- the next line will start in `raw`.
-keep: Ref (Conn ReadWrite) -> Source -> (before: Option SessionId) -> (start: I64) -> (raw: Bytes) -> (Told, Nat) -> [IO] Result Problem Unit
+keep: Ref (Conn ReadWrite) -> Source -> (before: Option SessionId) -> (start: I64) -> (raw: Bytes) -> (Told, U64) -> [IO] Result Problem Unit
 keep index source before start raw (now, end) = do
   id <-? map-err Database (sqlite/query-one index sql/put-session (PutSessionParams
     { path = source.path
@@ -151,7 +142,7 @@ keep index source before start raw (now, end) = do
     , records = now.records
     , size = source.size
     , written = source.written
-    , read = wrapping-add-i64 start (option/from 0 (nat/checked-to-i64 end))
+    , read = wrapping-add-i64 start (wrapping-u64-to-i64 end)
     , mark = mark raw end
     }))
   let

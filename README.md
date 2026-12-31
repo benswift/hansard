@@ -24,9 +24,9 @@ onto one machine, with one directory per host:
 - `~/codex-logs/HOST` for `~/.codex/sessions`
 
 `hansard update` indexes new log entries into `~/.cache/hansard/index.db` (or
-the path in `HANSARD_INDEX`). The first update reads all of the logs, which
-takes under a minute for tens of gigabytes. Later ones read only what was
-appended to each file.
+the path in `HANSARD_INDEX`). The first update reads all of the logs, which can
+take a few minutes for tens of gigabytes. Later ones read only what was appended
+to each file.
 
 The index stores everything you typed, so only you can read the file. You can
 delete it at any time, and the next `hansard update` rebuilds it.
