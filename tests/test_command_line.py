@@ -1,6 +1,7 @@
 """The words that the program takes."""
 
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -12,6 +13,23 @@ def test_help_goes_where_results_go(home: Home) -> None:
         done = home.run(*words)
         assert done.text.startswith("hansard keeps a record of what people typed")
         assert (done.errors, done.status) == ("", 0)
+
+
+def test_output_that_cannot_be_written_is_an_error(home: Home) -> None:
+    full = Path("/dev/full")
+    if not full.exists():
+        pytest.skip("only Linux has a device that's always full")
+    with full.open("w") as output:
+        done = subprocess.run(
+            [PROGRAM, "help"],
+            env=home.environment(),
+            stdout=output,
+            stderr=subprocess.PIPE,
+            text=True,
+            check=False,
+        )
+    assert "standard output" in done.stderr
+    assert done.returncode != 0
 
 
 @pytest.mark.parametrize(
