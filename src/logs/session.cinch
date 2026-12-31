@@ -23,8 +23,6 @@ export Told (..), nothing, listen
 -- the title and the end.
 data Told =
   { cwd: Option String
-  , branch: Option String
-  , repository: Option String
   , version: Option String
   , interactive: Option Bool
   -- ^ whether a person ran it
@@ -40,7 +38,7 @@ data Told =
   }
 
 nothing: Told
-nothing = Told { cwd = None, branch = None, repository = None, version = None, interactive = None, name = None, title = None, started = None, ended = None, records = 0, prompts = [] }
+nothing = Told { cwd = None, version = None, interactive = None, name = None, title = None, started = None, ended = None, records = 0, prompts = [] }
 
 -- | Go on with what's known, from the lines after an offset. Beside what's known then, it
 -- gives the offset to go on from next time. That leaves out a last line that isn't whole yet.
@@ -79,7 +77,7 @@ time name found = case map iso/timestamp-from-string-lenient (text name found) o
 
 -- Claude Code
 --
--- Nearly every line has the folder, the branch and the version again.
+-- Nearly every line has the folder and the version again.
 
 claude: Value -> Told -> Told
 claude found told =
@@ -87,7 +85,6 @@ claude found told =
     known = Told
       { ..told
       , cwd = option/or-else told.cwd (text "cwd" found)
-      , branch = option/or-else told.branch (text "gitBranch" found)
       , version = option/or-else told.version (text "version" found)
       , interactive = option/or-else told.interactive (map (\entry -> not (string/has-prefix "sdk" entry)) (text "entrypoint" found))
       }
@@ -140,14 +137,10 @@ codex found told = case field "payload" found of
   None -> told
   Some payload -> case (text "type" found, text "type" payload) of
     (Some "session_meta", _) | option/is-none told.cwd && option/is-none told.version && option/is-none told.interactive ->
-      let
-        git = field "git" payload
-        by-agent = option/is-some (field "source" payload >>= field "subagent")
+      let by-agent = option/is-some (field "source" payload >>= field "subagent")
       in Told
         { ..told
         , cwd = text "cwd" payload
-        , branch = git >>= text "branch"
-        , repository = git >>= text "repository_url"
         , version = text "cli_version" payload
         , interactive = if by-agent then Some False else map (\from -> from /= "codex_exec") (text "originator" payload)
         , started = option/or-else (time "timestamp" payload) told.started

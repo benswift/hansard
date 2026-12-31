@@ -107,8 +107,6 @@ contents place from to = do
 told: SessionAtRow -> Told
 told row = Told
   { cwd = row.cwd
-  , branch = row.branch
-  , repository = row.repository
   , version = row.version
   , interactive = row.interactive
   , name = row.name
@@ -131,8 +129,6 @@ keep index source before start raw (now, end) = do
     , uuid = source.uuid
     , cwd = now.cwd
     , project = map project now.cwd
-    , branch = now.branch
-    , repository = now.repository
     , version = now.version
     , interactive = now.interactive
     , name = now.name

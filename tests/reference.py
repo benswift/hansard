@@ -101,8 +101,8 @@ def answers(result: Any) -> Iterator[str | None]:
 
 def claude(record: dict[str, Any], facts: Facts) -> Iterator[str | None]:
     kind = record.get("type")
-    for column, name in (("cwd", "cwd"), ("branch", "gitBranch"), ("version", "version")):
-        facts[column] = facts[column] or text_of(record.get(name))
+    for name in ("cwd", "version"):
+        facts[name] = facts[name] or text_of(record.get(name))
     if facts["interactive"] is None and (entry := text_of(record.get("entrypoint"))):
         facts["interactive"] = int(not entry.startswith("sdk"))
     if kind == "ai-title":
@@ -129,10 +129,7 @@ def codex(record: dict[str, Any], facts: Facts) -> Iterator[str | None]:
     kinds = (record.get("type"), payload.get("type"))
     is_new = all(facts[name] is None for name in ("cwd", "version", "interactive"))
     if kinds[0] == "session_meta" and is_new:
-        git = mapping(payload.get("git"))
         facts["cwd"] = text_of(payload.get("cwd"))
-        facts["branch"] = text_of(git.get("branch"))
-        facts["repository"] = text_of(git.get("repository_url"))
         facts["version"] = text_of(payload.get("cli_version"))
         facts["started"] = moment(payload.get("timestamp")) or facts["started"]
         origin = text_of(payload.get("originator"))
@@ -147,7 +144,7 @@ def codex(record: dict[str, Any], facts: Facts) -> Iterator[str | None]:
 
 def read(data: bytes, agent: str = "claude") -> Facts:
     """The columns of a session, and its prompts."""
-    names = ("cwd", "branch", "repository", "version", "interactive", "name", "title", "started")
+    names = ("cwd", "version", "interactive", "name", "title", "started")
     facts: Facts = dict.fromkeys(names)
     prompts: list[str] = []
     records = 0

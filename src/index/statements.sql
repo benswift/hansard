@@ -22,15 +22,15 @@ WHERE type = 'table' AND name NOT LIKE 'sqlite^_%' ESCAPE '^';
 SELECT id, path, agent, size, written FROM session;
 
 -- name: session-at
-SELECT id, cwd, branch, repository, version, interactive, name, title, started, ended, records, read, mark
+SELECT id, cwd, version, interactive, name, title, started, ended, records, read, mark
 FROM session WHERE path = :path;
 
 -- name: put-session
-INSERT INTO session (path, agent, host, folder, uuid, cwd, project, branch, repository, version, interactive, name, title, started, ended, records, size, written, read, mark)
-VALUES (:path, :agent, :host, :folder, :uuid, :cwd, :project, :branch, :repository, :version, :interactive, :name, :title, :started, :ended, :records, :size, :written, :read, :mark)
+INSERT INTO session (path, agent, host, folder, uuid, cwd, project, version, interactive, name, title, started, ended, records, size, written, read, mark)
+VALUES (:path, :agent, :host, :folder, :uuid, :cwd, :project, :version, :interactive, :name, :title, :started, :ended, :records, :size, :written, :read, :mark)
 ON CONFLICT (path) DO UPDATE SET
-  cwd = excluded.cwd, project = excluded.project, branch = excluded.branch, repository = excluded.repository,
-  version = excluded.version, interactive = excluded.interactive, name = excluded.name, title = excluded.title,
+  cwd = excluded.cwd, project = excluded.project, version = excluded.version,
+  interactive = excluded.interactive, name = excluded.name, title = excluded.title,
   started = excluded.started, ended = excluded.ended, records = excluded.records,
   size = excluded.size, written = excluded.written, read = excluded.read, mark = excluded.mark
 RETURNING id;

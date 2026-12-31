@@ -12,8 +12,6 @@ CREATE TABLE session (
   -- What its lines say. NULL if they don't.
   cwd TEXT,                     -- the folder that it started in
   project TEXT,                 -- the same with `~` for the home folder of any machine
-  branch TEXT,
-  repository TEXT,
   version TEXT,                 -- of the agent
   interactive INTEGER CHECK (interactive IN (0, 1)), -- 0 if a program ran it
   name TEXT,                    -- from a person

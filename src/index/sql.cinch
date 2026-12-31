@@ -22,4 +22,4 @@ application = 1214344819
 
 -- | Its `user_version`. An index with another one is made again.
 version: I64
-version = 2
+version = 3

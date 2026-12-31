@@ -95,7 +95,6 @@ TIME = often(
 COMMON: dict[str, st.SearchStrategy[Any]] = {
     "timestamp": TIME,
     "cwd": st.one_of(WORDS, st.just("/home/alex/projects/tea")),
-    "gitBranch": WORDS,
     "version": WORDS,
     "entrypoint": st.sampled_from(["cli", "cli", "cli", "sdk-cli", "", None]),
 }
@@ -135,7 +134,6 @@ META = st.fixed_dictionaries(
         "cli_version": often(WORDS),
         "originator": st.sampled_from(["codex-tui", "codex-tui", "codex_exec", "", None]),
         "source": st.sampled_from(["cli", {"subagent": "review"}, {}, None]),
-        "git": often(dictionary(branch=often(WORDS), repository_url=often(WORDS))),
     },
 )
 CODEX = st.one_of(
@@ -179,18 +177,7 @@ def log(draw: st.DrawFn, record: st.SearchStrategy[Record]) -> bytes:
 
 
 def stored(home: Home) -> dict[str, Any]:
-    names = (
-        "cwd",
-        "branch",
-        "repository",
-        "version",
-        "interactive",
-        "name",
-        "title",
-        "started",
-        "ended",
-        "records",
-    )
+    names = ("cwd", "version", "interactive", "name", "title", "started", "ended", "records")
     (row,) = home.rows(f"SELECT {', '.join(names)} FROM session")
     return dict(zip(names, row, strict=True)) | {"prompts": home.prompts()}
 
@@ -401,17 +388,14 @@ def test_bytes_that_are_not_text_are_replaced(home: Home) -> None:
 
 
 def test_facts_of_a_session_of_claude_code(home: Home) -> None:
-    extra: Record = {"gitBranch": "main"}
-    path = home.claude(
-        "one", [extra, {"timestamp": "2026-12-03T05:00:00Z"}], when="2026-12-03 14:05"
-    )
+    path = home.claude("one", [{}, {"timestamp": "2026-12-03T05:00:00Z"}], when="2026-12-03 14:05")
     home.update()
-    names = "path, agent, host, folder, uuid, cwd, project, branch, repository, version, interactive, records"
+    names = "path, agent, host, folder, uuid, cwd, project, version, interactive, records"
     (row,) = home.rows(f"SELECT {names}, ended - started, size FROM session")
     assert row == (
         "claude-logs/desk/-home-alex-projects-tea/one.jsonl",
         *("claude", "desk", "-home-alex-projects-tea", "one"),
-        *("/home/alex/projects/tea", "~/projects/tea", "main", None, "2.1.0", 1, 2),
+        *("/home/alex/projects/tea", "~/projects/tea", "2.1.0", 1, 2),
         *(115 * 60 * 1000, path.stat().st_size),
     )
 
@@ -421,15 +405,11 @@ def test_facts_of_a_session_of_codex(home: Home) -> None:
     home.codex(
         f"rollout-2026-12-03T14-05-00-{uuid}",
         [codex_user("# AGENTS.md instructions for tea", "fix the kettle"), {"type": "event_msg"}],
-        git={"branch": "main", "repository_url": "https://example.org/tea.git"},
     )
     home.update()
-    names = "agent, host, folder, uuid, project, branch, repository, version, interactive, records"
+    names = "agent, host, folder, uuid, project, version, interactive, records"
     assert home.rows(f"SELECT {names} FROM session") == [
-        (
-            *("codex", "desk", "2026/12/03", uuid, "~/projects/tea", "main"),
-            *("https://example.org/tea.git", "0.90.0", 1, 3),
-        )
+        ("codex", "desk", "2026/12/03", uuid, "~/projects/tea", "0.90.0", 1, 3)
     ]
     assert home.prompts() == ["fix the kettle"]
 
