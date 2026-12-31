@@ -33,8 +33,8 @@ data Asked =
   , most: I64
   , skip: Option String
   -- ^ a session to leave out
-  , from: String
-  -- ^ the host that the commands are for
+  , from: Option String
+  -- ^ the host that the commands are for, if it's known
   }
 
 -- | The latest sessions that match, each in a few lines: when and where it was, the prompts
@@ -54,7 +54,7 @@ find index zone asked = do
   rows <-? map-err Database found
   described index zone asked.from terms [] rows
 
-described: forall access. Ref (Conn access) -> Zone -> (from: String) -> (terms: List String) -> List String -> List MatchingRow -> [IO] Result Problem (List String)
+described: forall access. Ref (Conn access) -> Zone -> (from: Option String) -> (terms: List String) -> List String -> List MatchingRow -> [IO] Result Problem (List String)
 described index zone from terms found rows = case rows of
   [] -> Ok (list/reverse found)
   row : rest -> do
@@ -99,7 +99,7 @@ around text term =
   in concat-all [if start > 0 then "…" else "", string/slice line start (start + 160), if start < last then "…" else ""]
 
 -- | The command that goes on with a session, from the host where somebody reads this.
-command-for: (from: String) -> MatchingRow -> String
+command-for: (from: Option String) -> MatchingRow -> String
 command-for from row =
   let
     there = option/maybe "" (\cwd -> concat-all ["cd ", shellwords/escape cwd, " && "]) row.cwd
@@ -108,4 +108,4 @@ command-for from row =
       Claude -> "claude --resume "
       Zed -> "claude --resume "
     command = concat-all [there, agent, shellwords/escape row.uuid]
-  in if row.host == from then command else concat-all ["ssh -t ", shellwords/escape row.host, " ", shellwords/escape command]
+  in if from == Some row.host then command else concat-all ["ssh -t ", shellwords/escape row.host, " ", shellwords/escape command]

@@ -156,7 +156,7 @@ find-sessions home given = do
       , skip = option/or-else (text "skip" given) (case running of
           Ok known -> known
           Err _ -> None)
-      , from = option/from here (text "from" given)
+      , from = option/or-else (text "from" given) here
       }
   if list/is-empty asked.terms then mistaken "find needs a word to look for"
     else case period zone today given of
