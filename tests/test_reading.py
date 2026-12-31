@@ -87,8 +87,9 @@ ANSWERED = st.one_of(
     dictionary(answers=ANSWERS, annotations=NOTES),
     ANYTHING,
 )
+# The library's times end on the day before the last one of the year 9999
 TIME = often(
-    st.datetimes(min_value=datetime(1971, 1, 1)).map(
+    st.datetimes(datetime(1971, 1, 1), datetime(9999, 12, 30)).map(
         lambda at: at.strftime("%Y-%m-%dT%H:%M:%S.") + f"{at.microsecond // 1000:03}Z"
     )
 )
