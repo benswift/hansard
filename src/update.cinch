@@ -154,18 +154,11 @@ keep index source before start raw (now, end) = do
     , read = wrapping-add-i64 start (option/from 0 (nat/checked-to-i64 end))
     , mark = mark raw end
     }))
-  let is-program = now.interactive == Some False
+  let
+    is-program = now.interactive == Some False
+    prompts = if is-program then [] else list/reverse now.prompts
   _ <-? if option/is-none before || is-program then map-err Database (sqlite/exec index sql/forget-prompts id) else Ok ()
-  last <-? map-err Database (sqlite/query-one index sql/last-prompt id)
-  let prompts = if is-program then [] else list/reverse now.prompts
-  map-err Database (sqlite/exec-each index sql/add-prompt (numbered id last prompts))
-
-numbered: (session: SessionId) -> (last: I64) -> List String -> List AddPromptParams
-numbered session last prompts = case prompts of
-  [] -> []
-  text : rest ->
-    let number = wrapping-add-i64 last 1
-    in AddPromptParams { session, number, text, folded = folded text } : numbered session number rest
+  map-err Database (sqlite/exec-each index sql/add-prompt (map (\text -> AddPromptParams { session = id, text, folded = folded text }) prompts))
 
 -- | A folder with `~` for somebody's home folder, so that a project has one name on every
 -- machine.

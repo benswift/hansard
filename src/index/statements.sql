@@ -38,12 +38,9 @@ RETURNING id;
 -- name: forget-prompts
 DELETE FROM prompt WHERE session = :session;
 
--- name: last-prompt
-SELECT coalesce(max(number), 0) FROM prompt WHERE session = :session;
-
 -- name: add-prompt
 INSERT INTO prompt (session, number, text, folded)
-SELECT :session, :number, :text, :folded
+SELECT :session, (SELECT coalesce(max(number), 0) + 1 FROM prompt WHERE session = :session), :text, :folded
 WHERE NOT EXISTS (SELECT * FROM prompt WHERE session = :session AND text = :text);
 
 -- name: drop-session
