@@ -93,24 +93,22 @@ claude all found told =
       , version = first all "version" found told.version
       , interactive = option/or-else told.interactive (map (\entry -> not (string/has-prefix "sdk" entry)) (first all "entrypoint" found None))
       }
-    of-kind = \kind -> fields/says all "type" kind found
-  in if of-kind "user" then
-      if any (\mark -> fields/is-true all mark found) ["isMeta", "isCompactSummary", "isSidechain"] then known
-        else answered all found (said all "content" "text" (author all found) (fields/inside all "message" found) known)
+  in case text-in all "type" found of
+    Some "user" | not (any (\mark -> fields/is-true all mark found) ["isMeta", "isCompactSummary", "isSidechain"]) ->
+      answered all found (said all "content" "text" (author all found) (fields/inside all "message" found) known)
     -- What's typed while the agent works waits in a queue, and the log tells of it in two
     -- ways. Many texts are in both, or in a line of the first kind too. The second way
     -- doesn't say who wrote a text, so the prompts of a loop can count as a person's.
-    else if of-kind "attachment" then
+    Some "attachment" ->
       let attached = fields/inside all "attachment" found
       in if fields/says all "type" "queued_command" attached && fields/says all "commandMode" "prompt" attached && not (fields/is-true all "isMeta" attached)
         then said all "prompt" "text" (author all attached) attached known else known
-    else if of-kind "queue-operation" then
-      if fields/says all "operation" "enqueue" found then said all "content" "text" None found known else known
-    else if of-kind "ai-title" then Told { ..known, title = option/or-else (first all "aiTitle" found None) known.title }
-    else if of-kind "custom-title" then
+    Some "queue-operation" | fields/says all "operation" "enqueue" found -> said all "content" "text" None found known
+    Some "ai-title" -> Told { ..known, title = option/or-else (first all "aiTitle" found None) known.title }
+    Some "custom-title" ->
       let name = first all "customTitle" found None
       in heard (Told { ..known, name = option/or-else name known.name }) (name >>= typed/typed (Some Person))
-    else known
+    _ -> known
 
 -- | Who wrote something, if the line says so.
 author: Bytes -> List Field -> Option Author
@@ -148,9 +146,9 @@ codex: Bytes -> List Field -> Told -> Told
 codex all found told =
   let
     payload = fields/inside all "payload" found
-    is = \line kind -> fields/says all "type" line found && fields/says all "type" kind payload
     is-new = option/is-none told.cwd && option/is-none told.version && option/is-none told.interactive
-  in if fields/says all "type" "session_meta" found && is-new then
+  in case (text-in all "type" found, text-in all "type" payload) of
+    (Some "session_meta", _) | is-new ->
       let
         git = fields/inside all "git" payload
         by-agent = option/is-some (fields/field all "subagent" (fields/inside all "source" payload))
@@ -163,9 +161,9 @@ codex all found told =
         , interactive = if by-agent then Some False else map (\from -> from /= "codex_exec") (first all "originator" payload None)
         , started = option/or-else (moment all (fields/field all "timestamp" payload)) told.started
         }
-    else if is "response_item" "message" && fields/says all "role" "user" payload then said all "content" "input_text" None payload told
-    else if is "event_msg" "user_message" then heard told (text-in all "message" payload >>= typed/typed None)
-    else told
+    (Some "response_item", Some "message") | fields/says all "role" "user" payload -> said all "content" "input_text" None payload told
+    (Some "event_msg", Some "user_message") -> heard told (text-in all "message" payload >>= typed/typed None)
+    _ -> told
 
 -- Both
 
