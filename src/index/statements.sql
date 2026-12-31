@@ -22,7 +22,7 @@ WHERE type = 'table' AND name NOT LIKE 'sqlite^_%' ESCAPE '^';
 SELECT id, path, agent, size, written FROM session;
 
 -- name: session-at
-SELECT id, cwd, project, branch, repository, version, interactive, name, title, started, ended, records, read, mark
+SELECT id, cwd, branch, repository, version, interactive, name, title, started, ended, records, read, mark
 FROM session WHERE path = :path;
 
 -- name: put-session
