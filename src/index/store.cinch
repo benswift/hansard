@@ -9,9 +9,9 @@ import sqlite as sqlite
 import sqlite (Conn, ReadWrite, Error)
 
 import index/sql as sql
-import problem (Problem, NoIndex, Foreign, Database)
+import problem (Problem, NoIndex, NoFolder, Foreign, Database, Unreadable)
 
-export location, to-change, to-search
+export location, changing, searching
 
 -- | Where the index is: in the cache, because it can be made again from the logs.
 location: (home: String) -> [IO] String
@@ -23,35 +23,44 @@ location home = do
     (_, Ok (Some folder)) | folder /= "" -> string/concat folder "/hansard/index.db"
     _ -> string/concat home "/.cache/hansard/index.db"
 
--- | Open the index to change it. If there's none, or one from another version of the program,
--- this makes an empty one.
-to-change: (place: String) -> [IO] Result Problem (Conn ReadWrite)
-to-change place = do
-  private place
-  opened <- sqlite/open place
+-- | Do something with the index, and close it. If there's none, or one from another version of
+-- the program, this makes an empty one first.
+changing: forall a. (place: String) -> (Ref (Conn ReadWrite) -> [IO] Result Problem a) -> [IO] Result Problem a
+changing place use = do
+  _ <-? private place
+  opened <- sqlite/open-existing place
   case opened of
     Err failure -> Err (Database failure)
     Ok database -> do
-      ready <- get-ready (borrow database) place
-      case ready of
-        Ok _ -> Ok database
-        Err problem -> do
-          sqlite/close database
-          Err problem
+      using index <- database with sqlite/close
+      _ <-? get-ready (borrow index) place
+      use (borrow index)
+
+-- | Do something with the index that's there, and close it. A search reads what's new first, so
+-- it can change it too.
+searching: forall a. (place: String) -> (Ref (Conn ReadWrite) -> [IO] Result Problem a) -> [IO] Result Problem a
+searching place use = do
+  opened <- sqlite/open-existing place
+  case opened of
+    Err _ -> Err NoIndex
+    Ok database -> do
+      using index <- database with sqlite/close
+      sqlite/busy-timeout (borrow index) 10000
+      current <-? is-current (borrow index) place
+      if not current then Err NoIndex else do
+        _ <-? quicker (borrow index)
+        use (borrow index)
 
 -- | Make an empty file that only its owner can read, unless it's there. The index has all that
 -- they typed. SQLite gives its other files the same permissions.
-private: (place: String) -> [IO] Unit
+private: (place: String) -> [IO] Result Problem Unit
 private place = do
-  let file-path = path/from-string place
-  folder <- file-utils/mkdir-p (path/from-string (path/dirname file-path))
-  ignore folder
-  made <- file/open-flags file-path (bit-or-i64 (bit-or-i64 file/open-flag-read file/open-flag-write) file/open-flag-create) 384
-  case made of
-    Err _ -> ()
-    Ok new -> do
-      closed <- file/close new
-      ignore closed
+  let
+    file-path = path/from-string place
+    folder = path/dirname file-path
+  _ <-? map-err (\_ -> NoFolder folder) (file-utils/mkdir-p (path/from-string folder))
+  made <-? map-err (Unreadable place) (file/open-flags file-path (bit-or-i64 file/open-flag-write file/open-flag-create) 0o600)
+  map-err (Unreadable place) (file/close made)
 
 -- | Give a database the tables of this version, unless it has them. That's done as a whole or
 -- not at all.
@@ -92,28 +101,6 @@ side-by-side database = do
   case changed of
     Err failure | sqlite/is-busy failure -> Ok ()
     _ -> changed
-
--- | Open the index that's there. A search reads what's new first, so it can change it too.
-to-search: (place: String) -> [IO] Result Problem (Conn ReadWrite)
-to-search place = do
-  opened <- sqlite/open-existing place
-  case opened of
-    Err _ -> Err NoIndex
-    Ok database -> do
-      sqlite/busy-timeout (borrow database) 10000
-      state <- is-current (borrow database) place
-      set <- quicker (borrow database)
-      case (state, set) of
-        (Ok current, Ok _) | current -> Ok database
-        (Err problem, _) -> do
-          sqlite/close database
-          Err problem
-        (_, Err problem) -> do
-          sqlite/close database
-          Err problem
-        _ -> do
-          sqlite/close database
-          Err NoIndex
 
 -- | Whether a database has the tables of this version. A new file has none.
 is-current: forall access. Ref (Conn access) -> (place: String) -> [IO] Result Problem Bool

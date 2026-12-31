@@ -8,7 +8,6 @@ import data/time/date (Date)
 import data/time/zone (Zone)
 import effect/env as env
 import effect/process as process
-import sqlite as sqlite
 import sqlite (Conn, ReadWrite)
 import text/option-parser as options
 import text/option-parser (OptSpec, ConvFlag, ConvInt, ConvString, ParsedOptions, Spec)
@@ -99,26 +98,23 @@ update-index home given = do
 update-in: (home: String) -> ParsedOptions -> [IO] Int
 update-in home given = do
   place <- store/location home
-  opened <- store/to-change place
-  case opened of
+  let
+    trees = if options/flag-present given "archive" then list/append tree/growing tree/archived else tree/growing
+    days = option/from 7 (number "stale-days" given)
+  done <- store/changing place (\index -> do
+    changes <-? update/update index home trees
+    quiet <- hosts/silent index home tree/growing days
+    Ok (changes, quiet))
+  case done of
     Err what -> failed what
-    Ok index -> do
-      let
-        trees = if options/flag-present given "archive" then list/append tree/growing tree/archived else tree/growing
-        days = option/from 7 (number "stale-days" given)
-      done <- update/update (borrow index) home trees
-      quiet <- hosts/silent (borrow index) home tree/growing days
-      sqlite/close index
-      case done of
+    Ok (changes, quiet) -> do
+      print (summary place changes)
+      case quiet of
         Err what -> failed what
-        Ok changes -> do
-          print (summary place changes)
-          case quiet of
-            Err what -> failed what
-            Ok [] -> if changes.unread == 0 then 0 else 1
-            Ok silent -> do
-              complain (concat-all ["hansard: nothing has come in ", string/from-i64 days, " days from ", string/join silent ", ", ". What copies the logs has probably stopped there"])
-              1
+        Ok [] -> if changes.unread == 0 then 0 else 1
+        Ok silent -> do
+          complain (concat-all ["hansard: nothing has come in ", string/from-i64 days, " days from ", string/join silent ", ", ". What copies the logs has probably stopped there"])
+          1
 
 summary: (place: String) -> Changes -> String
 summary place changes = concat-all
@@ -163,21 +159,17 @@ find-sessions home given = do
       Err what -> mistaken what
       Ok (since, until) -> do
         place <- store/location home
-        opened <- store/to-search place
-        case opened of
+        found <- store/searching place (\index -> do
+          read-news index home
+          find/find index zone (Asked { ..asked, since, until }))
+        case found of
           Err what -> failed what
-          Ok index -> do
-            read-news (borrow index) home
-            found <- find/find (borrow index) zone (Asked { ..asked, since, until })
-            sqlite/close index
-            case found of
-              Err what -> failed what
-              Ok [] -> do
-                complain "hansard: there's no such session"
-                1
-              Ok entries -> do
-                print (string/join entries "\n\n")
-                0
+          Ok [] -> do
+            complain "hansard: there's no such session"
+            1
+          Ok entries -> do
+            print (string/join entries "\n\n")
+            0
 
 -- | Read what's new in the logs, if they are here. If that fails, a search can still go on
 -- with what's in the index.

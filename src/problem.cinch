@@ -9,6 +9,8 @@ export Problem (..), explain
 data Problem
   | NoIndex
   | NoLogs
+  | NoFolder String
+  -- ^ that the index should be in, and that can't be made
   | Foreign String
   -- ^ a database that another program made
   | Database Error
@@ -22,6 +24,7 @@ explain: Problem -> String
 explain problem = case problem of
   NoIndex -> "there's no index yet. `hansard update` makes it, on the machine that has the logs"
   NoLogs -> "there are no logs here, neither in ~/claude-logs nor in ~/codex-logs"
+  NoFolder place -> concat-all ["the folder ", place, " can't be made"]
   Foreign place -> concat-all [place, " is another program's database"]
   Database failure -> concat-all ["the index: ", sqlite/message failure]
   Unreadable place why -> concat-all [place, ": ", because why]

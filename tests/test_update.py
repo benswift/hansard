@@ -130,6 +130,20 @@ def test_the_index_is_only_for_its_owner(home: Home) -> None:
     assert home.index.stat().st_mode & 0o777 == 0o600
 
 
+def test_an_index_that_cannot_be_made_is_an_error(home: Home) -> None:
+    if os.geteuid() == 0:
+        pytest.skip("root can write everywhere")
+    home.claude("one", [user("tea")])
+    locked = home.root / "locked"
+    locked.mkdir(mode=0o500)
+    for place, errors in (
+        (locked / "index.db", f"{locked}/index.db: permission denied"),
+        (locked / "more/index.db", f"the folder {locked}/more can't be made"),
+    ):
+        done = home.run("update", HANSARD_INDEX=str(place))
+        assert (done.text, done.errors, done.status) == ("", f"hansard: {errors}\n", 1)
+
+
 def test_an_update_goes_on_after_a_file_that_it_cannot_read(home: Home) -> None:
     if os.geteuid() == 0:
         pytest.skip("root can read everything")
