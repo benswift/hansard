@@ -28,6 +28,7 @@ names place = do
   buffer <- buffer-new
   _ <- fill buffer (string/to-bytes (path/to-string place)) 0
   folder <- folder-open buffer
+  -- If the folder can't be opened, `fs/list` says why
   found <- (if folder > 0 then all-names folder buffer [] else fs/list place)
   _ <- buffer-free buffer
   found
@@ -57,7 +58,8 @@ content: I64 -> Bytes -> (at: Nat) -> [IO] Bytes
 content buffer out at =
   if at < bytes/len out then do
       byte <- buffer-get buffer (nat/to-i64 at)
-      if 0 <= byte && byte <= 255 then (case bytes/set out at (nat/from-i64 byte) of
-          _ -> content buffer out (at + 1))
+      if 0 <= byte && byte <= 255 then do
+          bytes/set out at (nat/from-i64 byte)
+          content buffer out (at + 1)
         else out
     else out
