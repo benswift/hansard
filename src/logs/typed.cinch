@@ -8,25 +8,32 @@ import data/string as string
 import data/unicode as unicode
 import text/scan as scan
 
-export typed, refusal, is-chosen
+export Author (..), typed, refusal, is-chosen
 
--- | What was typed, or nothing if the agent's own program wrote the text. Newer logs say
--- when a person did, and then it's `certain`. In others, what a program wrote begins in one
--- of a few ways, most often with a tag.
+-- | Who wrote a text.
+data Author
+  | Person
+  | Program
+
+-- | What was typed, or nothing if the agent's own program wrote the text. If the log doesn't
+-- say who did, it was a program if the text begins in one of a few ways, most often with a
+-- tag.
 --
 -- The tags of a command have what was typed in them:
 -- `<command-name>/review</command-name> … <command-args>the last commit</command-args>`.
-typed: (certain: Bool) -> String -> Option String
-typed certain text =
+typed: Option Author -> String -> Option String
+typed author text =
   let bare = stripped text
-  in if string/has-prefix "<command-" bare then do
+  in case author of
+    Some Program -> None
+    _ | string/has-prefix "<command-" bare -> do
       name <-? between "<command-name>" "</command-name>" bare
       some-text (concat-all [name, " ", option/from "" (between "<command-args>" "</command-args>" bare)])
-    else if string/has-prefix "<bash-input>" bare then do
+    _ | string/has-prefix "<bash-input>" bare -> do
       command <-? between "<bash-input>" "</bash-input>" bare
       some-text (string/concat "! " command)
-    else if not certain && any (\start -> string/has-prefix start bare) by-program then None
-    else some-text bare
+    None | any (\start -> string/has-prefix start bare) by-program -> None
+    _ -> some-text bare
 
 by-program: List String
 by-program = ["<", "Caveat:", "[Request interrupted", "# AGENTS.md", "{\"task_id\":"]

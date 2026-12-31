@@ -47,9 +47,9 @@ def moment(value: Any) -> int | None:
         return None
 
 
-def typed(text: Any, certain: bool = False) -> str | None:
-    """What a person typed, if one did. A log can be certain of that."""
-    bare = text.strip(SPACE) if isinstance(text, str) else ""
+def typed(text: Any, by_person: bool | None = None) -> str | None:
+    """What a person typed, if one did. The log can say so, or that it was a program."""
+    bare = text.strip(SPACE) if isinstance(text, str) and by_person is not False else ""
     if bare.startswith("<command-"):
         if not (command := COMMAND.search(bare)):
             return None
@@ -57,7 +57,7 @@ def typed(text: Any, certain: bool = False) -> str | None:
         return f"{command[1]} {arguments[1] if arguments else ''}".strip(SPACE) or None
     if bare.startswith("<bash-input>"):
         return f"! {shell[1]}".strip(SPACE) if (shell := SHELL.search(bare)) else None
-    return None if not bare or (bare.startswith(HARNESS) and not certain) else bare
+    return None if not bare or (bare.startswith(HARNESS) and not by_person) else bare
 
 
 def refusal(text: Any) -> str | None:
@@ -72,14 +72,12 @@ def person(record: dict[str, Any]) -> bool | None:
     return origin["kind"] == "human" if "kind" in origin else None
 
 
-def heard(content: Any, kind: str, author: bool | None = None) -> Iterator[str | None]:
-    if author is False:
-        return
+def heard(content: Any, kind: str, by_person: bool | None = None) -> Iterator[str | None]:
     if isinstance(content, str):
-        yield typed(content, author is True)
+        yield typed(content, by_person)
     for part in mappings(content):
         if part.get("type") == kind:
-            yield typed(part.get("text"), author is True)
+            yield typed(part.get("text"), by_person)
         elif part.get("type") == "tool_result":
             yield refusal(part.get("content"))
 

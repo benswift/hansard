@@ -14,6 +14,7 @@ import clock (Time)
 import logs/fields as fields
 import logs/fields (Field, Place)
 import logs/typed as typed
+import logs/typed (Author, Person, Program)
 
 export Told (..), nothing, listen, moment
 
@@ -108,14 +109,14 @@ claude all found told =
     else if of-kind "ai-title" then Told { ..known, title = option/or-else (first all "aiTitle" found None) known.title }
     else if of-kind "custom-title" then
       let name = first all "customTitle" found None
-      in heard (Told { ..known, name = option/or-else name known.name }) (name >>= typed/typed True)
+      in heard (Told { ..known, name = option/or-else name known.name }) (name >>= typed/typed (Some Person))
     else known
 
--- | Whether a person wrote something, or a program did, if the line says so.
-author: Bytes -> List Field -> Option Bool
+-- | Who wrote something, if the line says so.
+author: Bytes -> List Field -> Option Author
 author all found =
   let origin = fields/inside all "origin" found
-  in map (\_ -> fields/says all "kind" "human" origin) (fields/field all "kind" origin)
+  in map (\_ -> if fields/says all "kind" "human" origin then Person else Program) (fields/field all "kind" origin)
 
 -- | Add what a person wrote when an agent asked something: an answer that wasn't one of the
 -- choices, or a note.
@@ -128,7 +129,7 @@ answered all found told = case fields/field all "toolUseResult" found of
       answers = filter-map (\one -> fields/text all one.value) (list/reverse (fields/inside all "answers" result))
       notes = filter-map (\one -> fields/object all one.value.from one.value.to) (list/reverse (fields/inside all "annotations" result))
       written = list/append (filter (\answer -> not (typed/is-chosen offered answer)) answers) (filter-map (\(note, _) -> text-in all "notes" note) notes)
-    in list/foldl (\now one -> heard now (typed/typed True one)) told written
+    in list/foldl (\now one -> heard now (typed/typed (Some Person) one)) told written
   _ -> told
 
 -- | The objects in the array that's the value of a field.
@@ -163,7 +164,7 @@ codex all found told =
         , started = option/or-else (moment all (fields/field all "timestamp" payload)) told.started
         }
     else if is "response_item" "message" && fields/says all "role" "user" payload then said all "content" "input_text" None payload told
-    else if is "event_msg" "user_message" then heard told (text-in all "message" payload >>= typed/typed False)
+    else if is "event_msg" "user_message" then heard told (text-in all "message" payload >>= typed/typed None)
     else told
 
 -- Both
@@ -185,19 +186,18 @@ heard told prompt = case prompt of
   None -> told
 
 -- | Add what a person typed in a field, which holds a text or a list of parts of some kinds.
-said: Bytes -> String -> (kind: String) -> (author: Option Bool) -> List Field -> Told -> Told
+said: Bytes -> String -> (kind: String) -> Option Author -> List Field -> Told -> Told
 said all name kind author found told = case fields/field all name found of
-  Some place | author /= Some False ->
-    let certain = author == Some True
-    in if fields/byte all place.from == 34 then heard told (fields/text all place >>= typed/typed certain)
-      else list/foldl (part all kind certain) told (fields/items all place)
-  _ -> told
+  Some place ->
+    if fields/byte all place.from == 34 then heard told (fields/text all place >>= typed/typed author)
+      else list/foldl (part all kind author) told (fields/items all place)
+  None -> told
 
-part: Bytes -> (kind: String) -> (certain: Bool) -> Told -> Place -> Told
-part all kind certain told place = case fields/object all place.from place.to of
+part: Bytes -> (kind: String) -> Option Author -> Told -> Place -> Told
+part all kind author told place = case fields/object all place.from place.to of
   None -> told
   Some (found, _) ->
-    if fields/says all "type" kind found then heard told (text-in all "text" found >>= typed/typed certain)
+    if fields/says all "type" kind found then heard told (text-in all "text" found >>= typed/typed author)
     else if fields/says all "type" "tool_result" found then heard told (do
       result <-? fields/field all "content" found
       if fields/begins all result "The user doesn't want" then fields/text all result >>= typed/refusal else None)
