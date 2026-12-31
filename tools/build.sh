@@ -5,18 +5,18 @@
 #   tools/build.sh --quick hansard    in a few seconds, for trying things out
 #   tools/build.sh hansard FILE       somewhere else
 #
-# The compiler normally links its standard library as a finished object. The optimised
-# build compiles the library with the program instead, which lets LLVM inline it and
-# makes the program about half as fast again.
+# The compiler normally links its standard library as a finished object. These builds
+# compile the library with the program instead. The optimised one is about half as fast
+# again, because LLVM can inline the library. The quick one fails to link otherwise: the
+# program names a function, data/list.elem.lam0@O.app, that the finished object lacks.
 set -eu
 cd "$(dirname "$0")/.."
 
+export CINCH_BASE_ARTIFACT=0
 level=3
 if [ "$1" = --quick ]; then
     level=0
     shift
-else
-    export CINCH_BASE_ARTIFACT=0
 fi
 program=$1
 output=${2:-.work/$program}
