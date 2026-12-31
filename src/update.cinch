@@ -1,7 +1,6 @@
 -- `hansard update`: read what's new in the logs.
 import data/bytes as bytes
 import data/bytes/view as view
-import data/hash-map (HashMap)
 import data/hash-map as hash-map
 import data/list as list
 import data/option as option
