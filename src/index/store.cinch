@@ -1,4 +1,5 @@
 -- The index's file: where it is, how it's made and how it's opened.
+import data/path (Path)
 import data/path as path
 import data/result (map-err)
 import data/string as string
@@ -14,21 +15,21 @@ import problem (Problem, NoIndex, NoFolder, Foreign, Database, Unreadable)
 export location, changing, searching
 
 -- | Where the index is: in the cache, because it can be made again from the logs.
-location: (home: String) -> [IO] String
+location: (home: Path) -> [IO] Path
 location home = do
   given <- env/lookup "HANSARD_INDEX"
   cache <- env/lookup "XDG_CACHE_HOME"
   case (given, cache) of
-    (Ok (Some place), _) | place /= "" -> place
-    (_, Ok (Some folder)) | folder /= "" -> string/concat folder "/hansard/index.db"
-    _ -> string/concat home "/.cache/hansard/index.db"
+    (Ok (Some place), _) | place /= "" -> Path place
+    (_, Ok (Some folder)) | folder /= "" -> path/join (Path folder) (Path "hansard/index.db")
+    _ -> path/join home (Path ".cache/hansard/index.db")
 
 -- | Do something with the index, and close it. If there's none, or one from another version of
 -- the program, this makes an empty one first.
-changing: forall a. (place: String) -> (Ref (Conn ReadWrite) -> [IO] Result Problem a) -> [IO] Result Problem a
+changing: forall a. Path -> (Ref (Conn ReadWrite) -> [IO] Result Problem a) -> [IO] Result Problem a
 changing place use = do
   _ <-? private place
-  opened <- sqlite/open-existing place
+  opened <- sqlite/open-existing (path/to-string place)
   case opened of
     Err failure -> Err (Database failure)
     Ok database -> do
@@ -38,9 +39,9 @@ changing place use = do
 
 -- | Do something with the index that's there, and close it. A search reads what's new first, so
 -- it can change it too.
-searching: forall a. (place: String) -> (Ref (Conn ReadWrite) -> [IO] Result Problem a) -> [IO] Result Problem a
+searching: forall a. Path -> (Ref (Conn ReadWrite) -> [IO] Result Problem a) -> [IO] Result Problem a
 searching place use = do
-  opened <- sqlite/open-existing place
+  opened <- sqlite/open-existing (path/to-string place)
   case opened of
     Err _ -> Err NoIndex
     Ok database -> do
@@ -53,18 +54,16 @@ searching place use = do
 
 -- | Make an empty file that only its owner can read, unless it's there. The index has all that
 -- they typed. SQLite gives its other files the same permissions.
-private: (place: String) -> [IO] Result Problem Unit
+private: Path -> [IO] Result Problem Unit
 private place = do
-  let
-    file-path = path/from-string place
-    folder = path/dirname file-path
-  _ <-? map-err (\_ -> NoFolder folder) (file-utils/mkdir-p (path/from-string folder))
-  made <-? map-err (Unreadable place) (file/open-flags file-path (bit-or-i64 file/open-flag-write file/open-flag-create) 0o600)
+  let folder = Path (path/dirname place)
+  _ <-? map-err (\_ -> NoFolder folder) (file-utils/mkdir-p folder)
+  made <-? map-err (Unreadable place) (file/open-flags place (bit-or-i64 file/open-flag-write file/open-flag-create) 0o600)
   map-err (Unreadable place) (file/close made)
 
 -- | Give a database the tables of this version, unless it has them. That's done as a whole or
 -- not at all.
-get-ready: Ref (Conn ReadWrite) -> (place: String) -> [IO] Result Problem Unit
+get-ready: Ref (Conn ReadWrite) -> (place: Path) -> [IO] Result Problem Unit
 get-ready database place = do
   sqlite/busy-timeout database 10000
   -- Before anything else, because it fails for another program's database
@@ -103,7 +102,7 @@ side-by-side database = do
     _ -> changed
 
 -- | Whether a database has the tables of this version. A new file has none.
-is-current: forall access. Ref (Conn access) -> (place: String) -> [IO] Result Problem Bool
+is-current: forall access. Ref (Conn access) -> (place: Path) -> [IO] Result Problem Bool
 is-current database place = do
   known <-? map-err Database (sqlite/query-unique database sql/identity ())
   if known.tables > 0 && known.application /= sql/application then Err (Foreign place)

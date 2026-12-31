@@ -6,6 +6,7 @@
 import data/bytes as bytes
 import data/nat as nat
 import data/option as option
+import data/path (Path)
 import data/path as path
 import data/string as string
 import effect/fs as fs
@@ -22,12 +23,12 @@ foreign import ccall "cinch_fs_dir_next" folder-next: I64 -> I64 -> [IO] I64
 foreign import ccall "cinch_fs_dir_close" folder-close: I64 -> [IO] I64
 
 -- | The names in a folder, without those that aren't valid text.
-names: String -> [IO] Result fs/Error (List String)
+names: Path -> [IO] Result fs/Error (List String)
 names place = do
   buffer <- buffer-new
-  _ <- fill buffer (string/to-bytes place) 0
+  _ <- fill buffer (string/to-bytes (path/to-string place)) 0
   folder <- folder-open buffer
-  found <- (if folder > 0 then all-names folder buffer [] else fs/list (path/from-string place))
+  found <- (if folder > 0 then all-names folder buffer [] else fs/list place)
   _ <- buffer-free buffer
   found
 

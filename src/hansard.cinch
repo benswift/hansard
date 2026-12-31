@@ -2,6 +2,8 @@
 import data/int as int
 import data/list as list
 import data/option as option
+import data/path (Path)
+import data/path as path
 import data/string (concat-all)
 import data/string as string
 import data/time/date (Date)
@@ -33,10 +35,10 @@ main = do
   given <- process/args
   home <- env/lookup "HOME"
   case (given, home) of
-    (Ok words, Ok (Some place)) | place /= "" -> run place words
+    (Ok words, Ok (Some place)) | place /= "" -> run (Path place) words
     _ -> mistaken "HOME isn't set"
 
-run: (home: String) -> List String -> [IO] Int
+run: (home: Path) -> List String -> [IO] Int
 run home given = case given of
   [] -> do
     complain help
@@ -89,13 +91,13 @@ update-options =
   [ OptSpec None "archive" ConvFlag "read ~/zed-logs too, which nothing is added to"
   , OptSpec None "stale-days" ConvInt "7 if you don't say" ]
 
-update-index: (home: String) -> ParsedOptions -> [IO] Int
+update-index: (home: Path) -> ParsedOptions -> [IO] Int
 update-index home given = do
   -- Without this, a disk that isn't there would empty the index
   there <- tree/are-there home tree/growing
   if not there then failed NoLogs else update-in home given
 
-update-in: (home: String) -> ParsedOptions -> [IO] Int
+update-in: (home: Path) -> ParsedOptions -> [IO] Int
 update-in home given = do
   place <- store/location home
   let
@@ -116,10 +118,10 @@ update-in home given = do
           complain (concat-all ["hansard: nothing has come in ", string/from-i64 days, " days from ", string/join silent ", ", ". What copies the logs has probably stopped there"])
           1
 
-summary: (place: String) -> Changes -> String
+summary: (place: Path) -> Changes -> String
 summary place changes = concat-all
   [ "Read ", string/from-nat changes.read, " new or changed sessions and dropped ", string/from-nat changes.dropped
-  , ". There are ", string/from-i64 changes.total, " in ", place ]
+  , ". There are ", string/from-i64 changes.total, " in ", path/to-string place ]
 
 -- Finding
 
@@ -134,7 +136,7 @@ find-options =
   , OptSpec None "from" ConvString "the machine that you want to go on from, if it isn't this one"
   , OptSpec None "skip" ConvString "a session to leave out, by default the Claude Code session that this runs in" ]
 
-find-sessions: (home: String) -> ParsedOptions -> [IO] Int
+find-sessions: (home: Path) -> ParsedOptions -> [IO] Int
 find-sessions home given = do
   zone <- clock/here
   now <- clock/now
@@ -173,7 +175,7 @@ find-sessions home given = do
 
 -- | Read what's new in the logs, if they are here. If that fails, a search can still go on
 -- with what's in the index.
-read-news: Ref (Conn ReadWrite) -> (home: String) -> [IO] Unit
+read-news: Ref (Conn ReadWrite) -> (home: Path) -> [IO] Unit
 read-news index home = do
   there <- tree/are-there home tree/growing
   if not there then () else do

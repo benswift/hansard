@@ -5,9 +5,9 @@ import data/hash-map as hash-map
 import data/list as list
 import data/nat as nat
 import data/option as option
+import data/path (Path)
 import data/path as path
 import data/result (map-err)
-import data/string (concat-all)
 import data/string as string
 import effect/file as file
 import sqlite as sqlite
@@ -33,7 +33,7 @@ data Changes = { read: Nat, dropped: Nat, unread: Nat, total: I64 }
 
 -- | Bring the index up to date with some trees. A file that can't be read is reported, and
 -- counts as `unread`.
-update: Ref (Conn ReadWrite) -> (home: String) -> List Tree -> [IO] Result Problem Changes
+update: Ref (Conn ReadWrite) -> (home: Path) -> List Tree -> [IO] Result Problem Changes
 update index home trees = do
   -- In this order, a session that another update has just stored can't look as if it's gone
   known <-? map-err Database (sqlite/query index sql/known ())
@@ -56,7 +56,7 @@ is-new source before = case before of
   Some row -> row.size /= source.size || row.written /= source.written
 
 -- | Read a file, and return whether that worked. Anything else that goes wrong ends the update.
-attempt: Ref (Conn ReadWrite) -> (home: String) -> Source -> [IO] Result Problem Bool
+attempt: Ref (Conn ReadWrite) -> (home: Path) -> Source -> [IO] Result Problem Bool
 attempt index home source = do
   outcome <- sqlite/transaction index (\_ -> take-in index home source)
   case outcome of
@@ -68,10 +68,10 @@ attempt index home source = do
 
 -- | Read a file, or what was added to it. It's read again from the start if the bytes before
 -- that aren't the same any more.
-take-in: Ref (Conn ReadWrite) -> (home: String) -> Source -> [IO] Result Problem Unit
+take-in: Ref (Conn ReadWrite) -> (home: Path) -> Source -> [IO] Result Problem Unit
 take-in index home source = do
   before <-? map-err Database (sqlite/query-opt index sql/session-at source.path)
-  let place = concat-all [home, "/", source.path]
+  let place = path/join home (Path source.path)
   case before of
     Some row | row.read > 0 && row.read <= source.size -> do
       let
@@ -84,7 +84,7 @@ take-in index home source = do
         else from-start index source place
     _ -> from-start index source place
 
-from-start: Ref (Conn ReadWrite) -> Source -> (place: String) -> [IO] Result Problem Unit
+from-start: Ref (Conn ReadWrite) -> Source -> (place: Path) -> [IO] Result Problem Unit
 from-start index source place = do
   raw <-? contents place 0 source.size
   keep index source None 0 raw (session/listen source.tree.agent raw 0 session/nothing)
@@ -105,9 +105,9 @@ slice raw from to =
     else bytes/new 0
 
 -- | The bytes of a file between two offsets.
-contents: (place: String) -> (from: I64) -> (to: I64) -> [IO] Result Problem Bytes
+contents: (place: Path) -> (from: I64) -> (to: I64) -> [IO] Result Problem Bytes
 contents place from to = do
-  log <-? map-err (Unreadable place) (file/open (path/from-string place))
+  log <-? map-err (Unreadable place) (file/open place)
   raw <- file/read-at log (wrapping-i64-to-u64 from) (wrapping-i64-to-u64 (wrapping-sub-i64 to from))
   closed <- file/close log
   ignore closed

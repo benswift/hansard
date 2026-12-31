@@ -7,6 +7,7 @@
 -- session counts.
 import data/list as list
 import data/option as option
+import data/path (Path)
 import data/path as path
 import data/result (map-err)
 import data/string (concat-all)
@@ -28,12 +29,12 @@ import index/sql as sql
 import index/sql (LatestRow)
 import logs/tree as tree
 import logs/tree (Tree)
-import problem (Problem, Database, Unreadable, Wrong)
+import problem (Problem, Database, NotADate, Unreadable)
 
 export silent
 
 -- | The hosts that have sent nothing for so many days, each with what shows it.
-silent: forall access. Ref (Conn access) -> (home: String) -> List Tree -> (days: I64) -> [IO] Result Problem (List String)
+silent: forall access. Ref (Conn access) -> (home: Path) -> List Tree -> (days: I64) -> [IO] Result Problem (List String)
 silent index home trees days = do
   latest <-? map-err Database (sqlite/query index sql/latest ())
   listed <-? each-ok (tree/hosts home) trees
@@ -46,7 +47,7 @@ silent index home trees days = do
   Ok (option/cat-options complaints)
 
 -- | What shows that a host has sent nothing since a time, unless it's expected to be off.
-complaint: (home: String) -> Zone -> (today: Date) -> (limit: Time) -> List LatestRow -> (host: String) -> [IO] Result Problem (Option String)
+complaint: (home: Path) -> Zone -> (today: Date) -> (limit: Time) -> List LatestRow -> (host: String) -> [IO] Result Problem (Option String)
 complaint home zone today limit latest host = do
   away <-? is-away home today host
   shipped <- last-ship home host
@@ -60,9 +61,9 @@ complaint home zone today limit latest host = do
   Ok (if away then None else map (\what -> concat-all [host, " (", what, ")"]) found)
 
 -- | When a host last copied its logs, if it says so.
-last-ship: (home: String) -> (host: String) -> [IO] Option Time
+last-ship: (home: Path) -> (host: String) -> [IO] Option Time
 last-ship home host = do
-  raw <- fs/read (path/from-string (concat-all [home, "/claude-logs/", host, "/.last-ship"]))
+  raw <- fs/read (path/join home (Path (concat-all ["claude-logs/", host, "/.last-ship"])))
   case raw of
     Ok written -> case strconv/parse-int (scan/string-strip (option/from "" (string/from-bytes written))) 10 64 of
       Ok seconds -> Some (Time (wrapping-mul-i64 seconds 1000))
@@ -72,13 +73,13 @@ last-ship home host = do
 -- | Whether a host is expected to be off until a later day. `~/.local/state/host-away` has a
 -- file for such a host, with the date. Anything else in it is an error, so that a slip
 -- doesn't hide a host for good.
-is-away: (home: String) -> (today: Date) -> (host: String) -> [IO] Result Problem Bool
+is-away: (home: Path) -> (today: Date) -> (host: String) -> [IO] Result Problem Bool
 is-away home today host = do
-  let place = concat-all [home, "/.local/state/host-away/", host]
-  raw <- fs/read (path/from-string place)
+  let place = path/join home (Path (string/concat ".local/state/host-away/" host))
+  raw <- fs/read place
   case raw of
     Err fs/NotFound -> Ok False
     Err why -> Err (Unreadable place why)
     Ok written -> case iso/date-from-string (scan/string-strip (option/from "" (string/from-bytes written))) of
       Ok until -> Ok (date/to-epoch-days today < date/to-epoch-days until)
-      Err _ -> Err (Wrong (concat-all [place, " should have a date in it, such as 2030-01-31"]))
+      Err _ -> Err (NotADate place)
