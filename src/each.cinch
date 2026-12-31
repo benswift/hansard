@@ -1,0 +1,15 @@
+-- The library's `map` for functions that have effects and can fail.
+import data/list as list
+
+export each-ok
+
+-- | What a function makes of each item, in order, or the first error.
+each-ok: forall a b e. (a -> [IO] Result e b) -> List a -> [IO] Result e (List b)
+each-ok act items = collected act items []
+
+collected: forall a b e. (a -> [IO] Result e b) -> List a -> List b -> [IO] Result e (List b)
+collected act items made = case items of
+  [] -> Ok (list/reverse made)
+  one : rest -> do
+    next <-? act one
+    collected act rest (next : made)

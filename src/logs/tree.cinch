@@ -1,5 +1,6 @@
 -- The logs on this machine: a tree of folders for each agent, with a folder for each host at
 -- the top. Something else copies them here.
+import category/filterable (filter)
 import data/list as list
 import data/nat as nat
 import data/option as option
@@ -11,6 +12,7 @@ import effect/file as file
 import effect/fs as fs
 
 import agent (Agent, Claude, Codex, Zed)
+import each (each-ok)
 import logs/folder as folder
 import problem (Problem, Unreadable)
 
@@ -51,57 +53,49 @@ archived = [Tree { agent = Zed, folder = "zed-logs", depth = 2 }]
 
 -- | Whether any of the trees is there.
 are-there: (home: String) -> List Tree -> [IO] Bool
-are-there home trees = case trees of
-  [] -> False
-  one : rest -> do
-    state <- file/fs-stat (path/from-string (concat-all [home, "/", one.folder]))
-    case state of
-      Ok known | file/stat-is-dir known -> True
-      _ -> are-there home rest
+are-there home trees = do
+  there <- filter (\one -> is-folder (concat-all [home, "/", one.folder])) trees
+  not (list/is-empty there)
 
 -- | The files of a tree. There are none if the tree isn't there.
 sources: (home: String) -> Tree -> [IO] Result Problem (List Source)
-sources home tree = below home tree tree.depth [] []
+sources home tree = below home tree tree.depth []
 
--- | Add the files that are so many folders down from one. `names` has the folders on the way
--- there, the last one first.
-below: (home: String) -> Tree -> (depth: Nat) -> (names: List String) -> List Source -> [IO] Result Problem (List Source)
-below home tree depth names found = do
-  listed <-? entries (string/join (home : tree.folder : list/reverse names) "/")
-  if depth == 0 then files home tree names listed found else folders home tree (depth - 1) names listed found
+-- | The files that are so many folders down from one. `names` has the folders on the way
+-- there.
+below: (home: String) -> Tree -> (depth: Nat) -> (names: List String) -> [IO] Result Problem (List Source)
+below home tree depth names = do
+  listed <-? entries (string/join (home : tree.folder : names) "/")
+  if depth == 0 then do
+      found <-? each-ok (source home tree names) listed
+      Ok (option/cat-options found)
+    else do
+      found <-? each-ok (\one -> below home tree (depth - 1) (list/append names [one])) listed
+      Ok (list/concat found)
 
-folders: (home: String) -> Tree -> (depth: Nat) -> (names: List String) -> (listed: List String) -> List Source -> [IO] Result Problem (List Source)
-folders home tree depth names listed found = case listed of
-  [] -> Ok found
-  one : rest -> do
-    more <-? below home tree depth (one : names) found
-    folders home tree depth names rest more
-
-files: (home: String) -> Tree -> (names: List String) -> (listed: List String) -> List Source -> [IO] Result Problem (List Source)
-files home tree names listed found = case listed of
-  [] -> Ok found
-  one : rest ->
-    if not (string/has-suffix ".jsonl" one) then files home tree names rest found else do
-      let
-        way = list/reverse names
-        path = string/join (tree.folder : list/append way [one]) "/"
-        place = concat-all [home, "/", path]
-      state <- file/fs-stat (path/from-string place)
-      case state of
-        -- Nothing has been said in it yet
-        Ok known | file/stat-size known == 0 -> files home tree names rest found
-        Ok known -> files home tree names rest (Source
-          { tree
-          , path
-          , host = option/from "" (list/head way)
-          , folder = string/join (list/drop 1 way) "/"
-          , uuid = uuid-of (path/stem (path/from-string one))
-          , size = wrapping-u64-to-i64 (file/stat-size known)
-          , written = file/stat-mtime-ns known
-          } : found)
-        -- It was only there for a moment
-        Err fs/NotFound -> files home tree names rest found
-        Err why -> Err (Unreadable place why)
+-- | The session in a file, unless it's a file of another kind.
+source: (home: String) -> Tree -> (names: List String) -> (file: String) -> [IO] Result Problem (Option Source)
+source home tree names file =
+  if not (string/has-suffix ".jsonl" file) then Ok None else do
+    let
+      path = string/join (tree.folder : list/append names [file]) "/"
+      place = concat-all [home, "/", path]
+    state <- file/fs-stat (path/from-string place)
+    case state of
+      -- Nothing has been said in it yet
+      Ok known | file/stat-size known == 0 -> Ok None
+      Ok known -> Ok (Some (Source
+        { tree
+        , path
+        , host = option/from "" (list/head names)
+        , folder = string/join (list/drop 1 names) "/"
+        , uuid = uuid-of (path/stem (path/from-string file))
+        , size = wrapping-u64-to-i64 (file/stat-size known)
+        , written = file/stat-mtime-ns known
+        }))
+      -- It was only there for a moment
+      Err fs/NotFound -> Ok None
+      Err why -> Err (Unreadable place why)
 
 -- | The session's number, which Codex puts after the time.
 uuid-of: (stem: String) -> String
@@ -126,14 +120,12 @@ hosts: (home: String) -> Tree -> [IO] Result Problem (List String)
 hosts home tree = do
   let top = concat-all [home, "/", tree.folder, "/"]
   names <-? entries top
-  Ok (only-folders top names)
+  folders <- filter (\name -> is-folder (string/concat top name)) names
+  Ok (list/filter (\name -> not (string/has-prefix "." name)) folders)
 
-only-folders: String -> List String -> [IO] List String
-only-folders top names = case names of
-  [] -> []
-  one : rest -> do
-    state <- file/fs-stat (path/from-string (string/concat top one))
-    others <- only-folders top rest
-    case state of
-      Ok known | file/stat-is-dir known && not (string/has-prefix "." one) -> one : others
-      _ -> others
+is-folder: String -> [IO] Bool
+is-folder place = do
+  state <- file/fs-stat (path/from-string place)
+  case state of
+    Ok known -> file/stat-is-dir known
+    Err _ -> False

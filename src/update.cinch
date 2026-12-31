@@ -1,5 +1,4 @@
 -- `hansard update`: read what's new in the logs.
-import algebra/semigroup
 import data/bytes as bytes
 import data/hash-map (HashMap)
 import data/hash-map as hash-map
@@ -16,6 +15,7 @@ import sqlite (Conn, ReadWrite)
 import text/scan as scan
 
 import console (complain)
+import each (each-ok)
 import folding (folded)
 import index/sql as sql
 import index/sql (KnownRow, SessionAtRow, SessionId, PutSessionParams, AddPromptParams)
@@ -38,43 +38,36 @@ update index home trees = do
   -- In this order, a session that another update has just stored can't look as if it's gone
   asked <- sqlite/query index sql/known ()
   known <-? map-err Database asked
-  found <-? sources home trees []
+  listed <-? each-ok (tree/sources home) trees
   let
+    found = list/concat listed
     before = list/foldl (\map row -> hash-map/insert row.path row map) hash-map/empty known
     there = list/foldl (\map one -> hash-map/insert one.path () map) hash-map/empty found
     fresh = list/filter (\one -> is-new one (hash-map/lookup one.path before)) found
     agents = map (\one -> one.agent) trees
     gone = list/filter (\row -> list/elem row.agent agents && option/is-none (hash-map/lookup row.path there)) known
-  unread <-? take-in-all index home fresh 0
+  read <-? each-ok (attempt index home) fresh
   forgotten <- sqlite/transaction index (\_ -> sqlite/exec-each index sql/drop-session (map (\row -> row.id) gone))
   _ <-? map-err Database forgotten
   counted <- sqlite/query-one index sql/count-sessions ()
   total <-? map-err Database counted
-  Ok (Changes { read = nat/saturating-sub (list/length-nat fresh) unread, dropped = list/length-nat gone, unread, total })
-
-sources: (home: String) -> List Tree -> List Source -> [IO] Result Problem (List Source)
-sources home trees found = case trees of
-  [] -> Ok found
-  one : rest -> do
-    more <-? tree/sources home one
-    sources home rest (more <> found)
+  Ok (Changes { read = list/count identity read, dropped = list/length-nat gone, unread = list/count not read, total })
 
 is-new: Source -> Option KnownRow -> Bool
 is-new source before = case before of
   None -> True
   Some row -> row.size /= source.size || row.written /= source.written
 
-take-in-all: Ref (Conn ReadWrite) -> (home: String) -> List Source -> Nat -> [IO] Result Problem Nat
-take-in-all index home fresh unread = case fresh of
-  [] -> Ok unread
-  one : rest -> do
-    outcome <- sqlite/transaction index (\_ -> take-in index home one)
-    case outcome of
-      Ok _ -> take-in-all index home rest unread
-      Err (Unreadable place why) -> do
-        complain (problem/explain (Unreadable place why))
-        take-in-all index home rest (unread + 1)
-      Err other -> Err other
+-- | Read a file, and return whether that worked. Anything else that goes wrong ends the update.
+attempt: Ref (Conn ReadWrite) -> (home: String) -> Source -> [IO] Result Problem Bool
+attempt index home source = do
+  outcome <- sqlite/transaction index (\_ -> take-in index home source)
+  case outcome of
+    Ok _ -> Ok True
+    Err (Unreadable place why) -> do
+      complain (problem/explain (Unreadable place why))
+      Ok False
+    Err other -> Err other
 
 -- | Read a file, or what was added to it. It's read again from the start if the bytes before
 -- that aren't the same any more.

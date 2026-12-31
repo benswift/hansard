@@ -5,7 +5,6 @@
 -- time to `.last-ship` in its folder of the first tree, in seconds since 1970. That tells a
 -- host that nobody uses from one that has stopped. Without the file, the end of its latest
 -- session counts.
-import algebra/semigroup
 import data/list as list
 import data/option as option
 import data/path as path
@@ -24,7 +23,9 @@ import text/time/iso as iso
 
 import clock as clock
 import clock (Time)
+import each (each-ok)
 import index/sql as sql
+import index/sql (LatestRow)
 import logs/tree as tree
 import logs/tree (Tree)
 import problem (Problem, Database, Unreadable, Wrong)
@@ -36,37 +37,28 @@ silent: forall access. Ref (Conn access) -> (home: String) -> List Tree -> (days
 silent index home trees days = do
   asked <- sqlite/query index sql/latest ()
   latest <-? map-err Database asked
-  listed <-? with-folders home trees []
+  listed <-? each-ok (tree/hosts home) trees
   zone <- clock/here
   now <- clock/now
   let
-    hosts = list/nub (list/sort listed)
+    hosts = list/nub (list/sort (list/concat listed))
     limit = clock/days-since days now
-    sessions = map (\row -> (row.host, row.ended)) latest
-  checked home zone (clock/today zone now) limit sessions hosts []
+  complaints <-? each-ok (complaint home zone (clock/today zone now) limit latest) hosts
+  Ok (option/cat-options complaints)
 
-with-folders: (home: String) -> List Tree -> List String -> [IO] Result Problem (List String)
-with-folders home trees found = case trees of
-  [] -> Ok found
-  one : rest -> do
-    more <-? tree/hosts home one
-    with-folders home rest (more <> found)
-
-checked: (home: String) -> Zone -> (today: Date) -> (limit: Time) -> List (String, Option Time) -> (hosts: List String) -> List String -> [IO] Result Problem (List String)
-checked home zone today limit sessions hosts found = case hosts of
-  [] -> Ok (list/reverse found)
-  host : rest -> do
-    away <-? is-away home today host
-    shipped <- last-ship home host
-    let
-      late = \what time -> if clock/is-before time limit then Some (concat-all [what, " ", clock/shown zone time]) else None
-      complaint = case (shipped, option/from None (list/lookup host sessions)) of
-        (Some time, _) -> late "last ship" time
-        (None, Some time) -> late "newest session" time
-        (None, None) -> Some "no last ship and no session with a time"
-    checked home zone today limit sessions rest (case complaint of
-      Some what | not away -> concat-all [host, " (", what, ")"] : found
-      _ -> found)
+-- | What shows that a host has sent nothing since a time, unless it's expected to be off.
+complaint: (home: String) -> Zone -> (today: Date) -> (limit: Time) -> List LatestRow -> (host: String) -> [IO] Result Problem (Option String)
+complaint home zone today limit latest host = do
+  away <-? is-away home today host
+  shipped <- last-ship home host
+  let
+    ended = list/find-map (\row -> if row.host == host then row.ended else None) latest
+    late = \what time -> if clock/is-before time limit then Some (concat-all [what, " ", clock/shown zone time]) else None
+    found = case (shipped, ended) of
+      (Some time, _) -> late "last ship" time
+      (None, Some time) -> late "newest session" time
+      (None, None) -> Some "no last ship and no session with a time"
+  Ok (if away then None else map (\what -> concat-all [host, " (", what, ")"]) found)
 
 -- | When a host last copied its logs, if it says so.
 last-ship: (home: String) -> (host: String) -> [IO] Option Time

@@ -15,6 +15,7 @@ import text/shellwords as shellwords
 import agent (Claude, Codex, Zed)
 import clock as clock
 import clock (Time)
+import each (each-ok)
 import folding (flat, folded)
 import index/sql as sql
 import index/sql (MatchingParams, MatchingRow, FirstWithParams, SessionId)
@@ -52,18 +53,18 @@ find index zone asked = do
     , most = asked.most
     })
   rows <-? map-err Database found
-  described index zone asked.from terms [] rows
+  each-ok (entry index zone asked.from terms) rows
 
-described: forall access. Ref (Conn access) -> Zone -> (from: Option String) -> (terms: List String) -> List String -> List MatchingRow -> [IO] Result Problem (List String)
-described index zone from terms found rows = case rows of
-  [] -> Ok (list/reverse found)
-  row : rest -> do
-    prompts <-? quotes index row.id terms [] []
-    let
-      time = option/maybe "?" (\started -> span zone started (option/from started row.ended)) row.started
-      heading = string/join (list/append [time, row.host, row.project] (option/maybe [] (\title -> [title]) row.title)) "  "
-      entry = string/join (heading : list/append (map (\quote -> string/concat "  > " quote) prompts) [string/concat "  " (command-for from row)]) "\n"
-    described index zone from terms (entry : found) rest
+-- | The lines about one session.
+entry: forall access. Ref (Conn access) -> Zone -> (from: Option String) -> (terms: List String) -> MatchingRow -> [IO] Result Problem String
+entry index zone from terms row = do
+  prompts <-? quotes index row.id terms
+  let
+    time = option/maybe "?" (\started -> span zone started (option/from started row.ended)) row.started
+    heading = string/join (list/append [time, row.host, row.project] (option/to-list row.title)) "  "
+    quoted = map (string/concat "  > ") prompts
+    command = string/concat "  " (command-for from row)
+  Ok (string/join (list/concat [[heading], quoted, [command]]) "\n")
 
 -- | When a session was, such as `2026-12-01 09:30`, with its end too if that was on another
 -- day.
@@ -76,15 +77,18 @@ span zone started ended =
 
 -- | For each term, the part around it in the first prompt that has it. A prompt that has
 -- several is only shown once.
-quotes: forall access. Ref (Conn access) -> (session: SessionId) -> (terms: List String) -> (texts: List String) -> List String -> [IO] Result Problem (List String)
-quotes index session terms texts found = case terms of
-  [] -> Ok (list/reverse found)
-  term : rest -> do
-    asked <- sqlite/query-opt index sql/first-with (FirstWithParams { session, term })
-    first <-? map-err Database asked
-    case first of
-      Some text | not (list/elem text texts) -> quotes index session rest (text : texts) (around text term : found)
-      _ -> quotes index session rest texts found
+quotes: forall access. Ref (Conn access) -> (session: SessionId) -> (terms: List String) -> [IO] Result Problem (List String)
+quotes index session terms = do
+  asked <- sqlite/query-each index sql/first-with (map (\term -> FirstWithParams { session, term }) terms)
+  prompts <-? map-err Database asked
+  let found = list/foldl once [] (list/zip prompts terms)
+  Ok (map (\(text, term) -> around text term) (list/reverse found))
+
+-- | Add a prompt with its term, unless it's there for another term.
+once: List (String, String) -> (Option String, String) -> List (String, String)
+once found (prompt, term) = case prompt of
+  Some text | not (any (\(known, _) -> known == text) found) -> (text, term) : found
+  _ -> found
 
 -- | Up to 160 letters of a text on one line, with the term in them.
 around: String -> (term: String) -> String
