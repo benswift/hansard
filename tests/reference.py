@@ -152,7 +152,7 @@ def read(data: bytes, agent: str = "claude") -> Facts:
     facts: Facts = dict.fromkeys(names)
     prompts: list[str] = []
     records = 0
-    latest = None
+    ended = None
     for line in data.split(b"\n"):
         try:
             record = json.loads(line.decode("utf-8", "replace"))
@@ -161,12 +161,12 @@ def read(data: bytes, agent: str = "claude") -> Facts:
         if not isinstance(record, dict):
             continue
         records += 1
-        latest = record.get("timestamp", latest)
-        if facts["started"] is None:
-            facts["started"] = moment(record.get("timestamp"))
+        if (at := moment(record.get("timestamp"))) is not None:
+            facts["started"] = at if facts["started"] is None else facts["started"]
+            ended = at
         heard_now = codex(record, facts) if agent == "codex" else claude(record, facts)
         prompts += [valid(text) for text in heard_now if text]
-    facts["ended"] = moment(latest)
+    facts["ended"] = ended
     facts["records"] = records
     facts["prompts"] = [] if facts["interactive"] == 0 else list(dict.fromkeys(prompts))
     return facts

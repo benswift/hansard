@@ -59,25 +59,23 @@ line agent (told, before) one =
 with-record: Agent -> Value -> Told -> Told
 with-record agent found told =
   let
-    time = field "timestamp" found
+    written = time "timestamp" found
     now = Told
       { ..told
       , records = wrapping-add-i64 told.records 1
-      , started = option/or-else told.started (time >>= moment)
-      , ended = option/maybe told.ended moment time
+      , started = option/or-else told.started written
+      , ended = option/or-else written told.ended
       }
   in case agent of
     Claude -> claude found now
     Zed -> claude found now
     Codex -> codex found now
 
--- | A time such as `2026-12-26T05:28:39.123Z`.
-moment: Value -> Option Time
-moment time = do
-  written <-? json/value-string time
-  case iso/timestamp-from-string-lenient written of
-    Ok found -> Some (Time found)
-    Err _ -> None
+-- | The time in a field, such as `2026-12-26T05:28:39.123Z`.
+time: String -> Value -> Option Time
+time name found = case map iso/timestamp-from-string-lenient (text name found) of
+  Some (Ok known) -> Some (Time known)
+  _ -> None
 
 -- Claude Code
 --
@@ -149,7 +147,7 @@ codex found told = case field "payload" found of
         , repository = git >>= text "repository_url"
         , version = text "cli_version" payload
         , interactive = if by-agent then Some False else map (\from -> from /= "codex_exec") (text "originator" payload)
-        , started = option/or-else (field "timestamp" payload >>= moment) told.started
+        , started = option/or-else (time "timestamp" payload) told.started
         }
     (Some "response_item", Some "message") | says "role" "user" payload -> heard (said "input_text" None (field "content" payload)) told
     (Some "event_msg", Some "user_message") -> heard (option/to-list (text "message" payload >>= typed/typed None)) told
