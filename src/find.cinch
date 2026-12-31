@@ -1,5 +1,4 @@
 -- `hansard find`: the sessions in which a person typed certain words.
-import data/json (JArr, JArrEnd, JStr)
 import data/list as list
 import data/nat as nat
 import data/option as option
@@ -9,7 +8,7 @@ import data/string as string
 import data/time/zone (Zone)
 import sqlite as sqlite
 import sqlite (Conn)
-import text/json as json
+import text/json/aeson as aeson
 import text/shellwords as shellwords
 
 import agent (Claude, Codex, Zed)
@@ -42,7 +41,7 @@ find: forall access. Ref (Conn access) -> Zone -> (from: Option String) -> Asked
 find index zone from asked = do
   let terms = map folded asked.terms
   rows <-? map-err Database (sqlite/query index sql/matching (MatchingParams
-    { terms = json/print (list/foldr (\term rest -> JArr (JStr term) rest) JArrEnd terms)
+    { terms = aeson/encode-string terms
     , skip = asked.skip
     , host = asked.host
     , project = asked.project
