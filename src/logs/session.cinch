@@ -13,7 +13,7 @@ import text/time/iso as iso
 
 import agent (Agent, Claude, Codex, Zed)
 import clock (Time)
-import logs/fields (object, field, text, says, is-true, items, values, leads, begins)
+import logs/fields (object, field, text, says, is-true, items, values, begins)
 import logs/typed as typed
 import logs/typed (Author, Person, Program)
 
@@ -93,7 +93,10 @@ claude found told =
       }
   in case text "type" found of
     Some "user" | not (any (\mark -> is-true mark found) ["isMeta", "isCompactSummary", "isSidechain"]) ->
-      heard (list/append (said "text" (author found) (field "message" found >>= field "content")) (answered (field "toolUseResult" found))) known
+      let
+        message = said "text" (author found) (field "message" found >>= field "content")
+        answers = option/maybe [] answered (field "toolUseResult" found)
+      in heard (list/append message answers) known
     -- What's typed while the agent works waits in a queue, and the log tells of it in two
     -- ways. Many texts are in both, or in a line of the first kind too. The second way
     -- doesn't say who wrote a text, so the prompts of a loop can count as a person's.
@@ -116,15 +119,15 @@ author found = do
 
 -- | What a person wrote when an agent asked something: an answer that wasn't one of the
 -- choices, or a note.
-answered: Option Value -> List String
-answered result = case result of
-  Some asked | leads "questions" asked ->
+answered: Value -> List String
+answered result = case items "questions" result of
+  [] -> []
+  questions ->
     let
-      offered = filter-map (text "label") (concat-map (items "options") (items "questions" asked))
-      answers = filter (\answer -> not (typed/is-chosen offered answer)) (filter-map json/value-string (values "answers" asked))
-      notes = filter-map (text "notes") (values "annotations" asked)
+      offered = filter-map (text "label") (concat-map (items "options") questions)
+      answers = filter (\answer -> not (typed/is-chosen offered answer)) (filter-map json/value-string (values "answers" result))
+      notes = filter-map (text "notes") (values "annotations" result)
     in filter-map (typed/typed (Some Person)) (list/append answers notes)
-  _ -> []
 
 -- Codex
 --

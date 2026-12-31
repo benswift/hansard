@@ -84,11 +84,10 @@ def heard(content: Any, kind: str, by_person: bool | None = None) -> Iterator[st
 
 def answers(result: Any) -> Iterator[str | None]:
     """What a person wrote instead of an agent's choices, or beside them."""
-    if not isinstance(result, dict) or next(iter(result), None) != "questions":
+    questions = mapping(result).get("questions")
+    if not questions or not isinstance(questions, list):
         return
-    choices = [
-        one for asked in mappings(result["questions"]) for one in mappings(asked.get("options"))
-    ]
+    choices = [one for asked in mappings(questions) for one in mappings(asked.get("options"))]
     offered = [valid(one["label"]) for one in choices if isinstance(one.get("label"), str)]
     for answer in map(valid, strings(mapping(result.get("answers")))):
         left = answer

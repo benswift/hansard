@@ -84,7 +84,7 @@ ANSWERS = st.dictionaries(
 NOTES = st.dictionaries(LETTERS, often(dictionary(notes=often(WORDS))), max_size=2)
 ANSWERED = st.one_of(
     dictionary(questions=often(QUESTIONS), answers=often(ANSWERS), annotations=often(NOTES)),
-    dictionary(answers=ANSWERS, questions=QUESTIONS),
+    dictionary(answers=ANSWERS, annotations=NOTES),
     ANYTHING,
 )
 TIME = often(

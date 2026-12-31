@@ -6,7 +6,7 @@ import data/string as string
 import text/json/value as json
 import text/json/value (Value, ObjectKind)
 
-export object, field, text, says, is-true, items, values, leads, begins
+export object, field, text, says, is-true, items, values, begins
 
 -- | The object that a line is, if it's one.
 object: View -> Option Value
@@ -41,10 +41,6 @@ items name found = option/from [] (field name found >>= json/array-values)
 -- | The values of the fields of the object in a field, or none if it holds something else.
 values: String -> Value -> List Value
 values name found = map json/member-value (option/from [] (field name found >>= json/object-members))
-
--- | Whether a value is an object with this name for its first field.
-leads: String -> Value -> Bool
-leads name found = map (\(first, _) -> json/member-name first) (json/object-cursor found >>= json/next-member) == Some name
 
 -- | Whether a value is a text that begins with this one. It compares the JSON, which is quicker
 -- than decoding a long text, but doesn't find a letter that's written as an escape.
